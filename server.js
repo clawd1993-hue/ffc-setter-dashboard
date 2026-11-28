@@ -984,28 +984,11 @@ async function runOneSim(idx, avatar, style, curveball, brain) {
       }
     }
     if (booked) break;
-    // GHOST + FOLLOW-UP CHASE: a goes_silent lead may stop replying → fire the REAL follow-up sequence and see if it wins them back
-    if (style.id === 'goes_silent' && t > 3 && Math.random() < 0.5) {
-      let reengaged = false;
-      for (let fu = 1; fu <= 3; fu++) {
-        await generateFuSuggestion(c, fu);
-        const fuText = (c.fuSuggestion && c.fuSuggestion.text) || '(no follow-up)';
-        c.messages.push({ dir: 'out', text: fuText, t: Date.now() });
-        turns.push({ role: 'setter', text: fuText, nodeId: `follow-up ${fu}`, followup: true });
-        if (Math.random() < 0.35) { // ~1 in 3 chase nudges lands → they re-engage
-          const tr = turns.map(x => `${x.role === 'lead' ? 'Lead' : 'Setter'}: ${x.text}`).join('\n');
-          let back = '...'; try { back = await leadReply(avatar, style, 'you went quiet for a bit, but the setter followed up and it lands, so you reply and pick the conversation back up', tr, false); } catch (e) {}
-          turns.push({ role: 'lead', text: back }); c.messages.push({ dir: 'in', text: back, t: Date.now() });
-          reengaged = true; break;
-        }
-      }
-      if (!reengaged) { ghosted = true; break; } // chase didn't land → genuinely ghosted (NOT a bot failure)
-      continue; // they came back → setter responds on the next loop
-    }
     const transcript = turns.map(x => `${x.role === 'lead' ? 'Lead' : 'Setter'}: ${x.text}`).join('\n');
     let reply = '...'; try { reply = await leadReply(avatar, style, curveball, transcript, t === 0); } catch (e) {}
     turns.push({ role: 'lead', text: reply });
     c.messages.push({ dir: 'in', text: reply, t: Date.now() });
+    if (style.id === 'goes_silent' && t > 3 && Math.random() < 0.5) { ghosted = true; break; } // lead ghosts → end as 'ghosted' (not a bot failure). Follow-up chase handled later in the real app.
   }
   return { id: `sim_${brain === 'v2' ? 'v2_' : ''}${String(idx).padStart(3, '0')}`, brain: brain || 'v1', avatar: avatar.label, answerStyle: style.id, curveball: curveball || null, status: 'unreviewed', outcome: booked ? 'booked' : ghosted ? 'ghosted' : 'ended', turns, profile: c.leadProfile || undefined };
 }
