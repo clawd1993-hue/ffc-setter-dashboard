@@ -958,7 +958,7 @@ function nearestNode(text, nodes) {
 async function runOneSim(idx, avatar, style, curveball, brain) {
   const nodes = await simTreeNodes();
   const c = { messages: [], mode: 'approve' }; // ad-hoc convo — never stored, never sent
-  const turns = []; let booked = false, ghosted = false; const MAX = 14;
+  const turns = []; let booked = false; const MAX = 14;
   for (let t = 0; t < MAX; t++) {
     let r = { steps: [] };
     try { r = brain === 'v2' ? await suggestV2(c) : await suggest(c); } catch (e) {}
@@ -981,9 +981,8 @@ async function runOneSim(idx, avatar, style, curveball, brain) {
     let reply = '...'; try { reply = await leadReply(avatar, style, curveball, transcript, t === 0); } catch (e) {}
     turns.push({ role: 'lead', text: reply });
     c.messages.push({ dir: 'in', text: reply, t: Date.now() });
-    if (style.id === 'goes_silent' && t > 3 && Math.random() < 0.5) { ghosted = true; break; } // lead ghosts → end as 'ghosted' (not a bot failure). Follow-up chase handled later in the real app.
   }
-  return { id: `sim_${brain === 'v2' ? 'v2_' : ''}${String(idx).padStart(3, '0')}`, brain: brain || 'v1', avatar: avatar.label, answerStyle: style.id, curveball: curveball || null, status: 'unreviewed', outcome: booked ? 'booked' : ghosted ? 'ghosted' : 'ended', turns, profile: c.leadProfile || undefined };
+  return { id: `sim_${brain === 'v2' ? 'v2_' : ''}${String(idx).padStart(3, '0')}`, brain: brain || 'v1', avatar: avatar.label, answerStyle: style.id, curveball: curveball || null, status: 'unreviewed', outcome: booked ? 'booked' : 'ended', turns, profile: c.leadProfile || undefined };
 }
 
 app.get('/api/sim-run', (_req, res) => { res.set('Cache-Control', 'no-store'); res.json(simRunStatus); });
