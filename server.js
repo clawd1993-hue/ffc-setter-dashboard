@@ -400,7 +400,7 @@ ${opts.map((o, i) => `${i}. WHEN ${o.condition} → "${o.text.slice(0, 110)}"`).
 RULES: If the lead ANSWERED your question, advance — pick the numbered option. Use "stay" when they did NOT answer it — e.g. they only asked a question of their own (you'll set faqId) or made an off-topic aside — so we handle that and re-ask, instead of guessing a branch they never chose.
 The scripted line is sent VERBATIM — it already has its own opener. Do NOT write your own acknowledgment on top of it.
 - "openerSwap": usually EMPTY. Fill it with 1-3 words ONLY if the scripted line's opener would be tone-deaf — i.e. the lead just shared something HEAVY/negative (loss, bad news, real distress) AND the script opens upbeat ("Nice", "Love that", "Perfect"). Then give a short fitting replacement for just that opener, e.g. "Damn, sorry to hear that". It REPLACES the script's first word only; it never adds on top.
-- "priceReply": EMPTY unless the lead asked about PRICE — then a short deflection to prepend (still pick the forward option).${Object.keys(c.addressed).length ? ` Already addressed: ${Object.keys(c.addressed).join(', ')} — do NOT repeat those; if the lead is BLOCKING (refuses to move until they get a number, e.g. "just tell me the number"), set priceReply to EXACTLY: "${(SAY_ONCE.find(s => c.addressed[s.topic]) || {}).escalation || ''}"` : ''}
+- "priceReply": EMPTY unless the lead EXPLICITLY asks about the PRICE / COST / how much it is / payment plans — then put ANY non-empty value (the exact wording is replaced in code). Do NOT set it just because they mention money, being broke, bills, or affordability in passing — only an actual question about what it costs. (still pick the forward option).${Object.keys(c.addressed).length ? ` Already addressed: ${Object.keys(c.addressed).join(', ')} — do NOT repeat those; if the lead is BLOCKING (refuses to move until they get a number, e.g. "just tell me the number"), set priceReply to EXACTLY: "${(SAY_ONCE.find(s => c.addressed[s.topic]) || {}).escalation || ''}"` : ''}
 If you are about to send the BOOKING LINK, also flag whether the lead still has an unresolved question: "preBookQuestion" = true if their last message raised a QUESTION or a CONDITION the booking line doesn't answer (NOT a plain yes or just excitement); "preBookPrice" = true if that question is specifically about price/cost/payment.
 - "faqId": the lead may throw a RANDOM QUESTION that none of the options answer (e.g. "is this legit?", "do I need followers?"). If their last message clearly matches ONE of these FAQs, set "faqId" to its id so we answer it before continuing. Otherwise "faqId": null. PRICE/cost/payment questions are NOT FAQs (handled separately) — never set faqId for those. Still pick the best "choice" too (they may have both answered AND asked).
 FAQs:
@@ -426,6 +426,7 @@ Output ONLY compact JSON: {"choice":<number or "stay">,"openerSwap":"","priceRep
       else if (!c.priceEscalated) { priceReply = SAY_ONCE[0].escalation; c.priceEscalated = true; } // rung 2
       else if (!c.priceFinalPushed) { priceReply = PRICE_FINAL_PUSH; c.priceFinalPushed = true; }  // rung 3
       else priceReply = PRICE_HOLD_SHORT;                                                          // rung 4+
+      if (!faq) faq = { id: '__pd__', answer: priceReply }; // route price through the SAME path as an FAQ: deflect = bubble 1, "and so [script]" = bubble 2
     }
     if (parsed.facts && typeof parsed.facts === 'object') Object.assign(c.leadProfile, parsed.facts);
     if (parsed.choice === 'stay' || parsed.choice === -1) { stay = true; holding = (parsed.holdingReply || '').trim(); }
@@ -449,11 +450,8 @@ Output ONLY compact JSON: {"choice":<number or "stay">,"openerSwap":"","priceRep
   // compose (text always comes from the node → can't be blank)
   const steps = [];
   if (stay) {
-    if (faq) { // known question + no forward move → answer it (msg 1), then re-pose the current question bridged (msg 2)
+    if (faq) { // known question / price deflect + no forward move → answer it (msg 1), then re-pose the current question bridged (msg 2)
       steps.push({ type: 'message', text: faq.answer });
-      steps.push({ type: 'message', text: _bridgeOn(_shortReAsk(byId[c.nodeId] || entry)) });
-    } else if (priceReply) { // price deflect (code-owned rung) → clean deflect (msg 1) + short re-ask (msg 2); ignore model holding so it can't duplicate the line
-      steps.push({ type: 'message', text: priceReply });
       steps.push({ type: 'message', text: _bridgeOn(_shortReAsk(byId[c.nodeId] || entry)) });
     } else {
       steps.push({ type: 'message', text: holding || 'One sec, let me sort that for you.' });
@@ -475,14 +473,8 @@ Output ONLY compact JSON: {"choice":<number or "stay">,"openerSwap":"","priceRep
       let txt = fillBrackets(s.text, brackets);
       if (firstMsg) {
         if (openerSwap) txt = txt.replace(OPENER_RE, (m, g1) => openerSwap.replace(/[.!,…\s]+$/, '').trim() + g1.trim().slice(-1) + ' '); // swap the script's OWN opener, keep its punctuation (only if it starts with a recognised opener)
-        if (priceReply) {                                                                                // price deflect: insert AFTER the script's own opener as its own sentence → [opener]. [deflection]. [body]
-          const pr = priceReply.trim().replace(/[.!,…\s]+$/, '') + '.';
-          const m = txt.match(OPENER_RE);
-          if (m) txt = m[0].trim().replace(/[,;:\s]+$/, '.') + ' ' + pr + ' ' + txt.slice(m[0].length);
-          else txt = pr + ' ' + txt;                                                                     // no opener → deflection leads, then body
-        }
         if (bookPrepend) txt = bookPrepend.replace(/[\s.]+$/, '') + '. ' + txt;                           // reassurance leads, then the booking line
-        if (faq) txt = _bridgeOn(txt);                                                                    // FAQ answered above → bridge the script move: "Nice, so.." → "and nice, so.."
+        if (faq) txt = _bridgeOn(txt);                                                                    // FAQ / price deflect answered above (bubble 1) → bridge the script move: "I hear you, so.." → "and i hear you, so.."
         firstMsg = false;
       }
       steps.push({ type: 'message', text: txt });
@@ -516,13 +508,13 @@ const SAY_ONCE = [
   { topic: 'price', sig: /different types of packages/i,
     strip: /we have different types of packages[^.?!]*?best fit for you[,.]?\s*/i,
     line: "We have different types of packages so it really comes down to what would be the absolute best fit for you.",
-    escalation: "Totally get wanting a number, exact pricing depends on your situation, which is exactly what the coach nails down on the call. Let's get you that real figure." },
+    escalation: "Totally get wanting a number, but honestly it really depends on your situation, so I can't throw out an exact figure." }, // CALL-FREE: this ladder only fires PRE-gate (post-gate priceReply is suppressed), where the lead hasn't heard of a call yet
 ];
 const PRICE_DEFLECT_LINE = SAY_ONCE[0].line;
 const BOOK_REASSURE = "For sure, the goal of the call is to see if there's a fit and our head coach can walk you through how everything works.";
 // price-blocker ladder lines (rung 3 and 4) — a lead who keeps shoving for a number after the escalation
-const PRICE_FINAL_PUSH = "Like I said, we've got different packages and the goal is always to make it work for you based on your situation. I wouldn't be able to give you exact numbers here, but our head coach will run you through everything on the call, sound good?";
-const PRICE_HOLD_SHORT = "Like I said, that's exactly what the call is for 🙏 want me to grab you a slot?";
+const PRICE_FINAL_PUSH = "Like I said, we've got different packages and the goal is always to make it work for you based on your situation, so I genuinely can't give you an exact number right now."; // CALL-FREE (pre-gate only)
+const PRICE_HOLD_SHORT = "Like I said, it really just comes down to your situation 🙏"; // CALL-FREE (pre-gate only)
 // price question RIGHT at the booking link, never deflected before → stack the main price deflect + the call-reframe into one line, one "For sure", then the link
 const BOOK_PRICE_COMBO = "For sure, " + PRICE_DEFLECT_LINE.charAt(0).toLowerCase() + PRICE_DEFLECT_LINE.slice(1) + " " + BOOK_REASSURE.replace(/^For sure,\s*the\b/i, 'The');
 const firesBooking = n => (n.steps || []).some(s => s.t === 'flow' && /booking link/i.test(s.name || ''));
