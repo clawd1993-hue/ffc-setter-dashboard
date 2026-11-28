@@ -47,6 +47,8 @@
   .composer select{font:inherit;font-size:12px;padding:4px;border:1px solid var(--line);border-radius:6px;}
   .cmt{font-size:12px;background:#FFFDF4;border-left:3px solid #E6CF7A;padding:5px 8px;margin:4px 0;border-radius:4px;}
   .cmt .tag{font-weight:800;color:#9A7B10;}
+  .cmt .del{float:right;cursor:pointer;color:#C0392B;font-weight:700;opacity:.45;padding:0 2px;}
+  .cmt .del:hover{opacity:1;}
   /* right: comment bank */
   .bank{width:330px;border-left:1px solid var(--line);background:#fff;overflow:auto;flex:0 0 auto;padding:12px;}
   .bank h3{font-size:13px;margin:4px 0 10px;}
@@ -138,7 +140,7 @@ function renderChat(){
     if(t.role==='lead') return `<div class="turn lead"><div class="bubble">${esc(t.text)}</div></div>`;
     const mis=t.expectedNodeId&&t.nodeId!==t.expectedNodeId;
     const mine=COMMENTS.filter(c=>c.simId===sim.id&&c.turnIndex===i);
-    const cmts=mine.map(c=>`<div class="cmt"><span class="tag">${c.tag}</span> ${esc(c.text)}</div>`).join('');
+    const cmts=mine.map(c=>`<div class="cmt"><span class="tag">${c.tag}</span> ${esc(c.text)} <span class="del" title="delete" onclick="deleteComment('${c.id}')">✕</span></div>`).join('');
     const thought = t.thought ? `<div class="nodeTag" style="color:#7a8aa0;font-style:italic;">🧠 ${esc(t.thought)}</div>` : '';
     return `<div class="turn setter"><div style="max-width:62%">
       <div class="bubble ${mis?'mismatch':''}">${esc(t.text)}
@@ -167,6 +169,7 @@ function saveComment(simId,i,nodeId){
 function mark(simId,status){ const s=SIMS.find(x=>x.id===simId); if(s){ s.status=status; persistSims(); renderList(); renderChat(); } }
 
 function persistComments(){ setStatus('saving…'); fetch('/api/sim-comments',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({comments:COMMENTS})}).then(()=>setStatus('✓ saved')).catch(()=>setStatus('⚠️ save failed')); }
+function deleteComment(id){ const c=COMMENTS.find(x=>x.id===id); if(!c) return; if(!confirm('Delete this comment?\n\n'+(c.text||''))) return; COMMENTS=COMMENTS.filter(x=>x.id!==id); persistComments(); renderChat(); if(bankOpen) renderBank(); renderList(); }
 function persistSims(){ fetch('/api/sims',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({sims:SIMS})}).catch(()=>{}); }
 
 let bankOpen=false;
@@ -176,7 +179,7 @@ function renderBank(){
   const byNode={}; COMMENTS.forEach(c=>{ (byNode[c.nodeId]=byNode[c.nodeId]||[]).push(c); });
   const keys=Object.keys(byNode).sort();
   const body=keys.map(k=>`<div class="bankNode"><div class="nid">${k} <span class="ct">(${byNode[k].length})</span></div>
-     ${byNode[k].map(c=>`<div class="cmt"><span class="tag">${c.tag}</span> ${esc(c.text)} <span class="ct">· ${c.simId}</span></div>`).join('')}</div>`).join('');
+     ${byNode[k].map(c=>`<div class="cmt"><span class="tag">${c.tag}</span> ${esc(c.text)} <span class="ct">· ${c.simId}</span> <span class="del" title="delete" onclick="deleteComment('${c.id}')">✕</span></div>`).join('')}</div>`).join('');
   document.getElementById('bank').innerHTML=`<h3>Comment Bank — grouped by node</h3>${body||'<div class="empty">No comments yet. Add notes on setter messages →</div>'}`;
 }
 function esc(s){return (s||'').replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));}
