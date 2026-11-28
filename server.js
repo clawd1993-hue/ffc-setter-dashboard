@@ -1037,7 +1037,8 @@ app.post('/api/sim-run', async (req, res) => {
     const base = out.length;
     for (let i = 0; i < n; i++) {
       const avatar = AVATARS[i % AVATARS.length];
-      const style = ANSWER_STYLES[Math.floor(Math.random() * ANSWER_STYLES.length)];
+      const forceStyle = req.body && req.body.style; // optional: force an answer style (e.g. "goes_silent") to test a specific path
+      const style = (forceStyle && ANSWER_STYLES.find(s => s.id === forceStyle)) || ANSWER_STYLES[Math.floor(Math.random() * ANSWER_STYLES.length)];
       const cb = Math.random() < 0.4 ? CURVEBALLS[Math.floor(Math.random() * CURVEBALLS.length)] : null;
       try { out.push(await runOneSim(base + i + 1, avatar, style, cb, brain)); } catch (e) {}
       simsMem = out; await putSpecial(SIMS_ID, '(sims)', out); // save progressively so they appear as they finish
