@@ -372,6 +372,7 @@ async function suggestV2(c) {
   c.stayed = c.stayed || {};         // nodes we've already "stayed"/deflected on once
   c.addressed = c.addressed || {};   // topics already handled (price…) — don't re-explain, just acknowledge + advance
   c.pastGate = c.pastGate || false;  // once the Gate is reached, the script itself handles money → no standalone price deflection
+  if (c.sent.has('gate')) c.pastGate = true; // timing-proof: once the Gate node has EVER been sent, we're post-gate on every later turn (covers stay/advance/chain edge cases)
   const firstMove = !c.messages.some(m => m.dir === 'out');
   let target = null, openerSwap = '', priceReply = '', brackets = {}, thought = '', stay = false, holding = '', preBookQuestion = false, preBookPrice = false, faq = null;
   const FAQS = await getFaqs(); // swappable DB (Supabase __faqs__) — see /api/faqs
