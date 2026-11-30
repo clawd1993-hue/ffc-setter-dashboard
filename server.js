@@ -373,6 +373,7 @@ async function suggestV2(c) {
   c.addressed = c.addressed || {};   // topics already handled (price…) — don't re-explain, just acknowledge + advance
   c.pastGate = c.pastGate || false;  // once the Gate is reached, the script itself handles money → no standalone price deflection
   c.answeredFaqs = c.answeredFaqs || []; // FAQ ids already answered this convo → don't re-paste the same canned line (Bucket D)
+  c.noProgress = c.noProgress || 0; // consecutive turns that didn't advance the node → feeds the stuck/looping hard-stopper (#14 guardrail)
   if (c.sent.has('gate')) c.pastGate = true; // timing-proof: once the Gate node has EVER been sent, we're post-gate on every later turn (covers stay/advance/chain edge cases)
   const firstMove = !c.messages.some(m => m.dir === 'out');
   let target = null, openerSwap = '', priceReply = '', brackets = {}, thought = '', stay = false, holding = '', preBookQuestion = false, preBookPrice = false, faq = null;
@@ -388,7 +389,7 @@ async function suggestV2(c) {
     const Anthropic = require('@anthropic-ai/sdk'); const client = new Anthropic({ apiKey: ANTHROPIC_API_KEY });
     // --- TRIAGE CALL (atomic, ONE job): did the lead ask something we must HANDLE before advancing? price / known-FAQ / novel-defer / none.
     // Kept SEPARATE from routing so the FAQ check is never dropped (the overloaded single call missed ~50% of scam-type Qs). ---
-    let deferText = '';
+    let deferText = '', escalate = null;
     const sysT = `Triage ONE DM from a lead to an FFC (Faceless Funnel Challenge) setter. Decide if the lead's LAST message contains something we must HANDLE before continuing the script. Pick ONE kind.
 You (the setter) just said: "${_msgText(cur)}"
 The lead just replied: "${lastIn ? lastIn.text : ''}"
@@ -398,9 +399,10 @@ Kinds:
 ${FAQS.map(f => `   ${f.id}: ${f.trigger}`).join('\n')}
 - "defer": a GENUINE question / request for info that is NOT price and matches NO FAQ above, AND the line you just said doesn't answer it.
 - "none": no real question — they just answered / reacted / agreed, OR asked something your last line already covers, OR it's rhetorical ("why wait right?").
-RULES: If it matches a FAQ, ALWAYS pick "faq" (that's our best answer — never skip it). Only "defer" when it's a real question with NO matching FAQ. When torn between "defer" and "none", pick "none".${c.answeredFaqs.length ? `\nALREADY ANSWERED earlier — do NOT re-send these canned answers: [${c.answeredFaqs.join(', ')}]. If the lead pushes the SAME one again, do NOT pick "faq"; pick "defer" with deferText = a brief "Totally hear you, like I mentioned [one-line gist of it]" acknowledgment (no new claim), so we don't robotically repeat ourselves.` : ''}
+- "escalate": a HARD STOPPER — this turn should go to a HUMAN, not the bot. Pick this (with a short "escalateReason") when: they explicitly ask for a real person / "is this a bot" (reason "human_request"); they're ABUSIVE / threatening / trolling (reason "toxic"); it's off-topic / outside the FFC funnel entirely (reason "out_of_scope"); OR answering would require a SPECIFIC fact/claim we don't have and must NOT invent — a refund/cancellation policy, legal/tax/contract status, a personal guarantee, medical/financial advice, "will it work for MY <specific situation>" (reason "unanswerable"); OR a crisis / self-harm / genuinely serious human matter (reason "crisis"). A DEFER is for general/process questions we'll naturally cover; ESCALATE is for things we genuinely can't answer safely. When unsure between defer and escalate, prefer ESCALATE (safer to hand to a human than to wing it).
+RULES: If it matches a FAQ, ALWAYS pick "faq" (that's our best answer — never skip it). Handle it if we safely can (faq/price/defer) BEFORE escalating — escalate is the last resort. Only "defer" when it's a real question with NO matching FAQ. When torn between "defer" and "none", pick "none".${c.answeredFaqs.length ? `\nALREADY ANSWERED earlier — do NOT re-send these canned answers: [${c.answeredFaqs.join(', ')}]. If the lead pushes the SAME one again, do NOT pick "faq"; pick "defer" with deferText = a brief "Totally hear you, like I mentioned [one-line gist of it]" acknowledgment (no new claim), so we don't robotically repeat ourselves.` : ''}
 For "defer" ONLY, write "deferText": "<short warm ack naming their specific ask>, I'll make sure we get into exactly that, let me just get a quick feel for your situation first" — ONE sentence, acknowledge only, give NO actual answer/number/claim, and do NOT mention a "call" (they may not know one exists yet).
-Output ONLY compact JSON: {"kind":"price|faq|defer|none","faqId":null,"deferText":""}`;
+Output ONLY compact JSON: {"kind":"price|faq|defer|none|escalate","faqId":null,"deferText":"","escalateReason":""}`;
     let triage = null;
     for (let a = 0; a < 2 && !triage; a++) {
       const r = await client.messages.create({ model: 'claude-sonnet-5', max_tokens: 160, system: sysT, messages: [{ role: 'user', content: 'Triage. JSON only.' }] }).catch(() => null);
@@ -411,6 +413,16 @@ Output ONLY compact JSON: {"kind":"price|faq|defer|none","faqId":null,"deferText
     if (triage.kind === 'faq' && triage.faqId) { faq = FAQS.find(f => f.id === triage.faqId) || null; if (faq && /price|cost|payment/i.test(faq.id)) faq = null; if (faq && !c.answeredFaqs.includes(faq.id)) c.answeredFaqs.push(faq.id); } // track so a repeat routes to a short "like I mentioned" defer instead of re-pasting
     else if (triage.kind === 'price') priceReply = 'price'; // non-empty flag → the price ladder picks the exact rung line
     else if (triage.kind === 'defer') deferText = (triage.deferText || '').trim();
+    else if (triage.kind === 'escalate') escalate = { reason: (triage.escalateReason || 'uncertain') };
+    // HARD-STOPPER structural triggers — don't rely on the model alone for the dangerous ones:
+    const _ll = (lastIn && lastIn.text || '').toLowerCase();
+    if (/\b(real (person|human)|speak to (a |an )?(real )?(human|person|someone|rep|agent|advisor)|talk to (a |an )?(real )?(human|person|someone|rep|agent)|are you (a )?bot|is this (a )?bot|actual human)\b/.test(_ll)) escalate = { reason: 'human_request' }; // explicit human request always wins
+    else if (/\b(kill myself|suicide|self[- ]?harm|end my life|want to die)\b/.test(_ll)) escalate = { reason: 'crisis' };
+    else if (!faq && !priceReply && !deferText && (c.noProgress || 0) >= 3) escalate = escalate || { reason: 'stuck' }; // stuck/looping with nothing new to say → hand off, don't grind
+    if (escalate) { // short-circuit BEFORE routing: flag a human (now) / block the auto-send (autonomous later)
+      c.escalated = (c.escalated || 0) + 1;
+      return { steps: [{ type: 'message', text: ESCALATE_HOLDING }], handoff: true, reason: escalate.reason, nodeId: c.nodeId, thought: '🛑 handoff: ' + escalate.reason, _dbg: { escalate: escalate.reason } };
+    }
     // --- CALL A (tiny, near-unbreakable): pick a branch + note facts + opener. Question-handling is OWNED by TRIAGE above. ---
     const sysA = `You are Paul, an FFC DM setter on a SCRIPTED flow. Decide the ONE next move. Keep it tiny.
 
@@ -480,8 +492,10 @@ Output ONLY compact JSON: {"read":"<few words: what they actually answered>","ch
     } else {
       steps.push({ type: 'message', text: holding || 'One sec, let me sort that for you.' });
     }
+    c.noProgress = (c.noProgress || 0) + 1; // stayed → no node advance this turn (feeds the stuck hard-stopper)
     return { steps: applySayOnce(steps, c), nodeId: c.nodeId, thought, profile: c.leadProfile, confidence: 0.85 };
   }
+  c.noProgress = 0; // advancing → reset the stuck counter
   if (faq) steps.push({ type: 'message', text: faq.answer }); // advance path: answer the FAQ first (msg 1), the bridged script move follows below
   const tsteps = target.steps || (target.text ? [{ t: 'msg', text: target.text }] : []);
   // pre-booking reassurance: if we're about to send the Booking Link and the lead still has an unresolved question, answer it FIRST
@@ -542,6 +556,8 @@ const PRICE_HOLD_SHORT = "Like I said, it really just comes down to your situati
 // price question RIGHT at the booking link, never deflected before → stack the main price deflect + the call-reframe into one line, one "For sure", then the link
 const BOOK_PRICE_COMBO = "For sure, " + PRICE_DEFLECT_LINE.charAt(0).toLowerCase() + PRICE_DEFLECT_LINE.slice(1) + " " + BOOK_REASSURE.replace(/^For sure,\s*the\b/i, 'The');
 const firesBooking = n => (n.steps || []).some(s => s.t === 'flow' && /booking link/i.test(s.name || ''));
+// HARD-STOPPER (#14 guardrail): when the bot can't safely handle a turn it hands to a human. Claimless universal holding line (shown to the lead / flagged to the setter; in autonomous mode this is where the auto-send is BLOCKED).
+const ESCALATE_HOLDING = "Let me grab the right person to help you with this properly, give me one sec 🙏";
 // FAQ layer: a lead throws a random question/objection mid-flow → answer it (msg 1, canned/verbatim) then bridge back to the normal move (msg 2, "and "+script). PRICE is NOT here (own machinery).
 // The FAQ DATABASE is a swappable Supabase row (__faqs__) — replace the whole thing with one POST /api/faqs, no code change. See getFaqs().
 // "and "+script, lowercasing the first letter so msg 2 reads as a continuation ("Nice, so.." → "and nice, so..")
@@ -995,11 +1011,12 @@ function nearestNode(text, nodes) {
 async function runOneSim(idx, avatar, style, curveball, brain) {
   const nodes = await simTreeNodes();
   const c = { messages: [], mode: 'approve' }; // ad-hoc convo — never stored, never sent
-  const turns = []; let booked = false; const MAX = 14;
+  const turns = []; let booked = false, handoff = null; const MAX = 14;
   for (let t = 0; t < MAX; t++) {
     let r = { steps: [] };
     try { r = brain === 'v2' ? await suggestV2(c) : await suggest(c); } catch (e) {}
     const steps = r.steps || [];
+    if (r.handoff) { handoff = r.reason || 'uncertain'; if (steps[0] && steps[0].text) turns.push({ role: 'setter', text: steps[0].text, nodeId: `🛑 handoff:${handoff}`, handoff: true }); break; } // hard-stopper: flag + end this sim
     if (!steps.length) break;
     for (const st of steps) {
       if (st.type === 'flow') {
@@ -1019,7 +1036,7 @@ async function runOneSim(idx, avatar, style, curveball, brain) {
     turns.push({ role: 'lead', text: reply });
     c.messages.push({ dir: 'in', text: reply, t: Date.now() });
   }
-  return { id: `sim_${brain === 'v2' ? 'v2_' : ''}${String(idx).padStart(3, '0')}`, brain: brain || 'v1', avatar: avatar.label, answerStyle: style.id, curveball: curveball || null, status: 'unreviewed', outcome: booked ? 'booked' : 'ended', turns, profile: c.leadProfile || undefined };
+  return { id: `sim_${brain === 'v2' ? 'v2_' : ''}${String(idx).padStart(3, '0')}`, brain: brain || 'v1', avatar: avatar.label, answerStyle: style.id, curveball: curveball || null, status: 'unreviewed', outcome: booked ? 'booked' : handoff ? 'handoff' : 'ended', handoffReason: handoff || undefined, turns, profile: c.leadProfile || undefined };
 }
 
 app.get('/api/sim-run', (_req, res) => { res.set('Cache-Control', 'no-store'); res.json(simRunStatus); });
@@ -1032,7 +1049,7 @@ app.get('/api/sim-debug', async (req, res) => {
     const tree = await getSpecial(SIM_TREE_ID, simTreeMem);
     const diag = { treeLoaded: !!(tree && tree.nodes), nodeCount: tree && tree.nodes ? tree.nodes.length : 0, hasNode: !!(tree && tree.nodes && tree.nodes.find(n => n.id === nodeId)), opts: tree && tree.nodes ? nextOptions(tree, nodeId).map(o => o.id) : [] };
     const r = await suggestV2(c);
-    res.json({ ok: true, diag, dbg: r._dbg, steps: r.steps, nodeId: r.nodeId, empty: r.empty, thought: r.thought });
+    res.json({ ok: true, diag, dbg: r._dbg, steps: r.steps, nodeId: r.nodeId, empty: r.empty, thought: r.thought, handoff: r.handoff || false, reason: r.reason });
   } catch (e) { res.json({ ok: false, error: e.message, stack: (e.stack || '').split('\n').slice(0, 5) }); }
 });
 app.post('/api/sim-run', async (req, res) => {
