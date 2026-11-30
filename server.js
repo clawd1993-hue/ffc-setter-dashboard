@@ -423,11 +423,12 @@ The lead just replied: "${lastIn ? lastIn.text : ''}"
 Pick the ONE option that matches how they answered:
 ${opts.map((o, i) => `${i}. WHEN ${o.condition} → "${o.text.slice(0, 110)}"`).join('\n')}
 
-RULES: If the lead ANSWERED your question, advance — pick the numbered option. Use "stay" when they did NOT answer it — e.g. they only asked a question of their own, or made an off-topic aside — so we handle that separately and re-ask, instead of guessing a branch they never chose. (Any question/price/FAQ they raised is already being handled by a separate step — you ONLY decide routing here.)
+READ FIRST, THEN DECIDE. In "read", say in a few plain words what the lead actually communicated about YOUR question — did they answer it, and if so what did they say? A message often has TWO parts: their answer to you + a side-question/objection. The side-question is ALREADY handled by a separate step — IGNORE it here and do NOT let its tone sway you (e.g. "yeah I watched it, but is this a scam?" → they DID watch it; "is this a scam" is handled elsewhere → route to the Watched option).
+THEN "choice": if they ANSWERED your question, pick the numbered option that matches their answer. Use "stay" only when they did NOT answer it at all (pure off-topic/aside) — never guess a branch they didn't actually choose.
 The scripted line is sent VERBATIM — it already has its own opener. Do NOT write your own acknowledgment on top of it.
 - "openerSwap": usually EMPTY. Fill it with 1-3 words ONLY if the scripted line's opener would be tone-deaf — i.e. the lead just shared something HEAVY/negative (loss, bad news, real distress) AND the script opens upbeat ("Nice", "Love that", "Perfect"). Then give a short fitting replacement for just that opener, e.g. "Damn, sorry to hear that". It REPLACES the script's first word only; it never adds on top.
 If you are about to send the BOOKING LINK, also flag whether the lead still has an unresolved question: "preBookQuestion" = true if their last message raised a QUESTION or a CONDITION the booking line doesn't answer (NOT a plain yes or just excitement); "preBookPrice" = true if that question is specifically about price/cost/payment.
-Output ONLY compact JSON: {"choice":<number or "stay">,"openerSwap":"","preBookQuestion":false,"preBookPrice":false,"facts":{"<key>":"<value learned this turn>"},"holdingReply":"<only if stay>"}`;
+Output ONLY compact JSON: {"read":"<few words: what they actually answered>","choice":<number or "stay">,"openerSwap":"","preBookQuestion":false,"preBookPrice":false,"facts":{"<key>":"<value learned this turn>"},"holdingReply":"<only if stay>"}`;
     let parsed = null;
     for (let a = 0; a < 2 && !parsed; a++) {
       const r = await client.messages.create({ model: 'claude-sonnet-5', max_tokens: 250, system: sysA, messages: [{ role: 'user', content: 'Decide. JSON only.' }] }).catch(() => null);
