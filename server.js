@@ -398,7 +398,7 @@ The lead just replied: "${lastIn ? lastIn.text : ''}"
 Pick the ONE option that matches how they answered:
 ${opts.map((o, i) => `${i}. WHEN ${o.condition} → "${o.text.slice(0, 110)}"`).join('\n')}
 
-RULES: If the lead ANSWERED your question, advance — pick the numbered option. Use "stay" when they did NOT answer it — e.g. they only asked a question of their own (you'll set faqId) or made an off-topic aside — so we handle that and re-ask, instead of guessing a branch they never chose.
+RULES: If the lead ANSWERED your question, advance — pick the numbered option. Use "stay" when they did NOT answer it — e.g. they only asked a question of their own (you'll set faqId OR deferQuestion) or made an off-topic aside — so we handle that and re-ask, instead of guessing a branch they never chose.
 The scripted line is sent VERBATIM — it already has its own opener. Do NOT write your own acknowledgment on top of it.
 - "openerSwap": usually EMPTY. Fill it with 1-3 words ONLY if the scripted line's opener would be tone-deaf — i.e. the lead just shared something HEAVY/negative (loss, bad news, real distress) AND the script opens upbeat ("Nice", "Love that", "Perfect"). Then give a short fitting replacement for just that opener, e.g. "Damn, sorry to hear that". It REPLACES the script's first word only; it never adds on top.
 - "priceReply": EMPTY unless the lead EXPLICITLY asks about the PRICE / COST / how much it is / payment plans — then put ANY non-empty value (the exact wording is replaced in code). Do NOT set it just because they mention money, being broke, bills, or affordability in passing — only an actual question about what it costs. (still pick the forward option).${Object.keys(c.addressed).length ? ` Already addressed: ${Object.keys(c.addressed).join(', ')} — do NOT repeat those; if the lead is BLOCKING (refuses to move until they get a number, e.g. "just tell me the number"), set priceReply to EXACTLY: "${(SAY_ONCE.find(s => c.addressed[s.topic]) || {}).escalation || ''}"` : ''}
@@ -406,7 +406,8 @@ If you are about to send the BOOKING LINK, also flag whether the lead still has 
 - "faqId": the lead may throw a RANDOM QUESTION that none of the options answer (e.g. "is this legit?", "do I need followers?"). If their last message clearly matches ONE of these FAQs, set "faqId" to its id so we answer it before continuing. Otherwise "faqId": null. PRICE/cost/payment questions are NOT FAQs (handled separately) — never set faqId for those. Still pick the best "choice" too (they may have both answered AND asked).
 FAQs:
 ${FAQS.map(f => `- ${f.id}: ${f.trigger}`).join('\n')}
-Output ONLY compact JSON: {"choice":<number or "stay">,"openerSwap":"","priceReply":"","preBookQuestion":false,"preBookPrice":false,"faqId":null,"facts":{"<key>":"<value learned this turn>"},"holdingReply":"<only if stay>"}`;
+- "deferQuestion": EMPTY normally. Fill it ONLY when the lead asked a GENUINE question / request for info that none of the options answer, that is NOT price and NOT one of the FAQs above, and that the next scripted line won't address. It must ACKNOWLEDGE the specific thing they asked, say we'll get to it, and hand back — do NOT actually answer it, give any detail, number, promise, or claim. SHAPE (fill only the first part): "<short, warm ack of their specific ask>, I'll make sure we get into exactly that, let me just get a quick feel for your situation first". Keep it ONE short sentence. Do NOT mention a "call" (they may not know one exists yet). If you're unsure it's a real question (e.g. rhetorical "why wait right?") leave it EMPTY and just continue — a missed defer beats a needless one.
+Output ONLY compact JSON: {"choice":<number or "stay">,"openerSwap":"","priceReply":"","preBookQuestion":false,"preBookPrice":false,"faqId":null,"deferQuestion":"","facts":{"<key>":"<value learned this turn>"},"holdingReply":"<only if stay>"}`;
     let parsed = null;
     for (let a = 0; a < 2 && !parsed; a++) {
       const r = await client.messages.create({ model: 'claude-sonnet-5', max_tokens: 250, system: sysA, messages: [{ role: 'user', content: 'Decide. JSON only.' }] }).catch(() => null);
@@ -418,6 +419,7 @@ Output ONLY compact JSON: {"choice":<number or "stay">,"openerSwap":"","priceRep
     openerSwap = (parsed.openerSwap || '').trim(); priceReply = (parsed.priceReply || '').trim();
     preBookQuestion = parsed.preBookQuestion === true; preBookPrice = parsed.preBookPrice === true;
     if (parsed.faqId) { faq = FAQS.find(f => f.id === parsed.faqId) || null; if (faq && /price|cost|payment/i.test(faq.id)) faq = null; } // price is never an FAQ — defer to the price machinery
+    const deferQuestion = (parsed.deferQuestion || '').trim(); // novel question not covered by a FAQ/price/next line → acknowledge-and-defer (claimless; routed through the FAQ path below)
     if (c.pastGate) priceReply = ''; // from the Gate onward, money talk is on-script — the branches handle it, no deflection
     // PRICE-BLOCKER LADDER (code-owned, deterministic — the model only FLAGS that price came up via a non-empty priceReply;
     // code decides the exact line so it can NEVER paraphrase or repeat). Rungs, each fires at most once:
@@ -429,6 +431,7 @@ Output ONLY compact JSON: {"choice":<number or "stay">,"openerSwap":"","priceRep
       else priceReply = PRICE_HOLD_SHORT;                                                          // rung 4+
       if (!faq) faq = { id: '__pd__', answer: priceReply }; // route price through the SAME path as an FAQ: deflect = bubble 1, "and so [script]" = bubble 2
     }
+    if (!faq && deferQuestion) faq = { id: '__defer__', answer: deferQuestion }; // precedence: price → known FAQ → defer. A novel question gets acknowledged (bubble 1) + bridged back to script (bubble 2)
     if (parsed.facts && typeof parsed.facts === 'object') Object.assign(c.leadProfile, parsed.facts);
     if (parsed.choice === 'stay' || parsed.choice === -1) { stay = true; holding = (parsed.holdingReply || '').trim(); }
     else { let idx = parseInt(parsed.choice, 10); if (isNaN(idx) || !opts[idx]) idx = _heuristicChoice(lastIn ? lastIn.text : '', opts); target = byId[opts[idx].id]; }
