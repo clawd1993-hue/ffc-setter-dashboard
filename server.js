@@ -466,7 +466,7 @@ Output ONLY compact JSON: {"choice":<number or "stay">,"openerSwap":"","preBookQ
     }
     // --- CALL B (only if the chosen block has [ ] brackets): fill them in isolation ---
     if (!stay && target && /\[[^\]]+\]/.test(_msgText(target))) {
-      brackets = await _fillBracketsAI(client, target, c.leadProfile, lastIn ? lastIn.text : '');
+      brackets = await _fillBracketsAI(client, target, c.leadProfile, lastIn ? lastIn.text : '', recent);
     }
   }
   // compose (text always comes from the node → can't be blank)
@@ -582,17 +582,22 @@ function _heuristicChoice(leadText, opts) {
   opts.forEach((o, i) => { const ow = new Set(_toks(o.condition + ' ' + o.text)); let ov = 0; tw.forEach(w => { if (ow.has(w)) ov++; }); if (ov > bs) { bs = ov; best = i; } });
   return best;
 }
-async function _fillBracketsAI(client, node, profile, leadText) {
+async function _fillBracketsAI(client, node, profile, leadText, transcript) {
   const text = _msgText(node); const brs = [...new Set((text.match(/\[[^\]]+\]/g) || []))];
   if (!brs.length) return {};
-  const sys = `Fill the [ ] placeholders in this script message so the FINISHED sentence reads as natural, grammatically-correct English. Read the whole sentence with your fill substituted in — it MUST flow.
+  const sys = `Fill the [ ] placeholders in this script message so the FINISHED sentence reads natural and grammatically correct. Read the whole sentence with your fill in — it MUST flow.
 MESSAGE: "${text}"
-Rules:
-- For a "[a / b / c]" slash-placeholder, pick the ONE option that best fits this lead.
-- For an open placeholder (e.g. [their goal]), use the lead's OWN words, but adapt them so the sentence is complete and correct — include any small connective words needed (e.g. make "want [their goal]" read "want to supplement the income", not "want supplement the income"). Match the grammar of the surrounding words.
-- Keep it short and in the lead's voice. Output ONLY the words that replace the placeholder — NEVER include the placeholder's name, a label, a colon, or brackets.
-Lead profile: ${JSON.stringify(profile)}
-Lead just said: "${leadText}"
+GROUNDING RULE (critical): the ONLY facts you may state about the lead are ones they ACTUALLY said in the conversation below. NEVER invent or assume a job, number, feeling, goal, or history they didn't state.
+Recent conversation:
+${transcript || '(none yet)'}
+Facts gathered: ${JSON.stringify(profile)}
+Lead's latest message: "${leadText}"
+Fill rules, IN PRIORITY ORDER:
+1. If the lead actually expressed something that fits a placeholder, use THEIR OWN words (e.g. they said "got ghosted" → fill "got ghosted", NOT the placeholder's example word).
+2. If the lead did NOT give that info, fill with a NEUTRAL phrasing that makes NO specific claim about them — a vague universal ("a better life for you", "more freedom") is fine, but NEVER a specific feeling / job / number / history they didn't mention (never "overwhelming", "the 9-5", "your business", "out of the 9-5" unless they literally said it).
+3. The text after a colon in a placeholder (e.g. [their goal: a better life]) is ONLY a style example — use it as a fallback ONLY if it asserts nothing specific; never upgrade it into a factual claim about them.
+4. For a "[a / b / c]" slash-placeholder, pick the option that fits what they actually said; if nothing fits, pick the most neutral.
+- Keep it short, in the lead's voice, grammatically complete (add small connective words so "want [goal]" reads "want to supplement the income"). Output ONLY the words that replace the placeholder — NEVER the placeholder name, a label, a colon, or brackets.
 Output ONLY JSON mapping each exact placeholder string to its filled value, e.g. {"${brs[0]}":"..."}.`;
   const r = await client.messages.create({ model: 'claude-sonnet-5', max_tokens: 300, system: sys, messages: [{ role: 'user', content: 'Fill them. JSON only.' }] }).catch(() => null);
   const txt = r ? ((r.content.find(b => b.type === 'text') || {}).text || '') : '';
