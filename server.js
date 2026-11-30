@@ -390,7 +390,7 @@ async function suggestV2(c) {
     const _burst = []; for (let k = c.messages.length - 1; k >= 0; k--) { if (c.messages[k].dir === 'in') _burst.unshift(c.messages[k]); else break; }
     const _burstPlain = _burst.map(m => m.text).join(' ') || (lastIn ? lastIn.text : ''); // raw, for regex scans + bracket grounding
     const lastBurstText = _burst.length > 1 ? _burst.map((m, i) => `(msg ${i + 1}) ${m.text}`).join('\n') : _burstPlain; // labeled sequence when it's a real burst
-    const _burstNote = _burst.length > 1 ? '\n(The lead sent several messages in a row — treat them as ONE turn. Respond to their overall / most recent intent; a later message can cancel or override an earlier one.)' : '';
+    const _burstNote = _burst.length > 1 ? '\n(The lead sent several messages in a row — treat them as ONE turn. Respond to their overall / most recent intent. IMPORTANT: if a LATER message retracts or overrides an earlier one (e.g. "nvm", "forget it", "actually just send it", "I\'m in", "doesn\'t matter"), do NOT act on the retracted earlier question — go with their FINAL intent, which usually means there is nothing to handle so we simply move forward.)' : '';
     const recent = transcriptOf(c).split('\n').slice(-6).join('\n');
     const Anthropic = require('@anthropic-ai/sdk'); const client = new Anthropic({ apiKey: ANTHROPIC_API_KEY });
     // --- TRIAGE CALL (atomic, ONE job): did the lead ask something we must HANDLE before advancing? price / known-FAQ / novel-defer / none.
