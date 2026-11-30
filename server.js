@@ -496,7 +496,7 @@ Output ONLY compact JSON: {"read":"<few words: what they actually answered>","ch
     else {
       let txt = fillBrackets(s.text, brackets);
       if (firstMsg) {
-        if (openerSwap) txt = txt.replace(OPENER_RE, (m, g1) => openerSwap.replace(/[.!,…\s]+$/, '').trim() + g1.trim().slice(-1) + ' '); // swap the script's OWN opener, keep its punctuation (only if it starts with a recognised opener)
+        if (openerSwap) txt = txt.replace(OPENER_RE, openerSwap.replace(/[.!,…\s]+$/, '').trim() + ', '); // swap the script's OWN opener for the de-escalating word, always ", " (robust even when the opener ends in an emoji)
         if (bookPrepend) txt = bookPrepend.replace(/[\s.]+$/, '') + '. ' + txt;                           // reassurance leads, then the booking line
         if (faq) txt = _bridgeOn(txt);                                                                    // FAQ / price deflect answered above (bubble 1) → bridge the script move: "I hear you, so.." → "and i hear you, so.."
         firstMsg = false;
@@ -524,7 +524,7 @@ Output ONLY compact JSON: {"read":"<few words: what they actually answered>","ch
 // a "continue" arrow = fire straight into the next message without waiting for a reply (marked cont=true or label >> / ⚡)
 function _isCont(e) { return !!(e && (e.cont || /(^|\s)(>>|⚡|continue)\b/i.test(e.label || ''))); }
 // recognised SCRIPT openers — a swap ONLY ever replaces one of these (so the body can never be touched). Matches the leading ack phrase up to the first . , or !.
-const OPENER_RE = /^((?:got it|gotcha|nice|love that|ah|i hear you|fair enough|fair|perfect|cool|sure|okay|ok|great|sweet|yeah|awesome|amazing|right|word|totally|for sure|haha)\b[^.?!,]*?[.!,])\s*/i;
+const OPENER_RE = /^((?:got it|gotcha|nice|love that|ah|i hear you|fair enough|fair|perfect|cool|sure|okay|ok|great|sweet|yeah|awesome|amazing|right|word|totally|for sure|haha)\b[^.?!,]*?(?:[.!,]|\s*[\u{1F300}-\u{1FAFF}☀-➿⬀-⯿]))\s*/iu; // terminates at sentence punct OR an emoji so it can't swallow the next clause ("Perfect 🙌 Here's the link")
 
 // SAY-ONCE lines: a canned deflection is said at most ONCE per convo. After that, code STRIPS a repeat
 // (keeps the human ack + the forward step). On a genuine block, the model uses the escalation line instead.
