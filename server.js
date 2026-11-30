@@ -1009,13 +1009,14 @@ function nearestNode(text, nodes) {
   return bs > 0.22 ? best : null;
 }
 
-async function runOneSim(idx, avatar, style, curveball, brain) {
+async function runOneSim(idx, avatar, style, curveball, version) {
+  const isSM = version !== 'v1'; // v2/v3/… = the suggestV2 state-machine brain; v1 = the old stub. "version" labels the SPRINT, not a different code path (bump it each major sprint to track progress).
   const nodes = await simTreeNodes();
   const c = { messages: [], mode: 'approve' }; // ad-hoc convo — never stored, never sent
   const turns = []; let booked = false, handoff = null; const MAX = 14;
   for (let t = 0; t < MAX; t++) {
     let r = { steps: [] };
-    try { r = brain === 'v2' ? await suggestV2(c) : await suggest(c); } catch (e) {}
+    try { r = isSM ? await suggestV2(c) : await suggest(c); } catch (e) {}
     const steps = r.steps || [];
     if (r.handoff) { handoff = r.reason || 'uncertain'; if (steps[0] && steps[0].text) turns.push({ role: 'setter', text: steps[0].text, nodeId: `🛑 handoff:${handoff}`, handoff: true }); break; } // hard-stopper: flag + end this sim
     if (!steps.length) break;
@@ -1028,7 +1029,7 @@ async function runOneSim(idx, avatar, style, curveball, brain) {
         if (st.name === 'Booking Link') booked = true;
       } else {
         c.messages.push({ dir: 'out', text: st.text, t: Date.now() });
-        turns.push({ role: 'setter', text: st.text, nodeId: brain === 'v2' ? (r.nodeId || null) : nearestNode(st.text, nodes), thought: brain === 'v2' ? r.thought : undefined });
+        turns.push({ role: 'setter', text: st.text, nodeId: isSM ? (r.nodeId || null) : nearestNode(st.text, nodes), thought: isSM ? r.thought : undefined });
       }
     }
     if (booked) break;
@@ -1037,7 +1038,7 @@ async function runOneSim(idx, avatar, style, curveball, brain) {
     turns.push({ role: 'lead', text: reply });
     c.messages.push({ dir: 'in', text: reply, t: Date.now() });
   }
-  return { id: `sim_${brain === 'v2' ? 'v2_' : ''}${String(idx).padStart(3, '0')}`, brain: brain || 'v1', avatar: avatar.label, answerStyle: style.id, curveball: curveball || null, status: 'unreviewed', outcome: booked ? 'booked' : handoff ? 'handoff' : 'ended', handoffReason: handoff || undefined, turns, profile: c.leadProfile || undefined };
+  return { id: `sim_${version}_${String(idx).padStart(3, '0')}`, brain: version, avatar: avatar.label, answerStyle: style.id, curveball: curveball || null, status: 'unreviewed', outcome: booked ? 'booked' : handoff ? 'handoff' : 'ended', handoffReason: handoff || undefined, turns, profile: c.leadProfile || undefined };
 }
 
 app.get('/api/sim-run', (_req, res) => { res.set('Cache-Control', 'no-store'); res.json(simRunStatus); });
@@ -1058,7 +1059,8 @@ app.post('/api/sim-run', async (req, res) => {
   if (simRunBusy) return res.status(409).json({ error: 'a sim run is already in progress', status: simRunStatus });
   const n = Math.min(Math.max(parseInt((req.body && req.body.n) || '6', 10), 1), 30);
   const append = !!(req.body && req.body.append);
-  const brain = (req.body && req.body.brain) === 'v2' ? 'v2' : 'v1';
+  // SPRINT version label (bump each major sprint to track progress). v3 = 2026-11-30 (all 21 bucket fixes + triage/read-first + hard-stopper guardrail). 'v1' = old stub brain.
+  const version = (req.body && (req.body.version || req.body.brain)) === 'v1' ? 'v1' : (req.body && req.body.version) || 'v3';
   simRunBusy = true; simRunStatus = { running: true, done: 0, total: n, startedAt: Date.now() };
   res.json({ ok: true, started: n, note: 'generating in background — watch /sim-review.html' });
   (async () => {
@@ -1073,7 +1075,7 @@ app.post('/api/sim-run', async (req, res) => {
       const forceStyle = req.body && req.body.style; // optional: force an answer style (e.g. "goes_silent") to test a specific path
       const style = (forceStyle && ANSWER_STYLES.find(s => s.id === forceStyle)) || ANSWER_STYLES[Math.floor(Math.random() * ANSWER_STYLES.length)];
       const cb = Math.random() < 0.4 ? CURVEBALLS[Math.floor(Math.random() * CURVEBALLS.length)] : null;
-      try { out.push(await runOneSim(counter + i + 1, avatar, style, cb, brain)); } catch (e) {}
+      try { out.push(await runOneSim(counter + i + 1, avatar, style, cb, version)); } catch (e) {}
       simsMem = out; await putSpecial(SIMS_ID, '(sims)', out); // save progressively so they appear as they finish
       simRunStatus.done = i + 1;
     }
