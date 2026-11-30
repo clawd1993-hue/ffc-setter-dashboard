@@ -564,6 +564,7 @@ function _shortReAsk(node) {
 // kill em/en-dashes (classic AI tell) — replace with a comma. Leaves regular hyphens (payment-plan) alone.
 function _noAiDash(s) { return (s || '').replace(/(\d)\s*[—–]\s*(\d)/g, '$1-$2').replace(/\s*[—–]\s*/g, ', ').replace(/,\s*,/g, ',').replace(/^\s*,\s*/, '').replace(/\s{2,}/g, ' ').trim(); }
 // final post-process on composed message steps: say-once dedup + de-AI-dash
+function _normMsg(s) { return (s || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
 function applySayOnce(steps, c) {
   c.addressed = c.addressed || {};
   for (const st of steps) {
@@ -576,7 +577,15 @@ function applySayOnce(steps, c) {
     }
     st.text = _noAiDash(st.text);
   }
-  return steps.filter(s => s.type === 'flow' || (s.text && s.text.trim())); // drop any step emptied by stripping
+  let out = steps.filter(s => s.type === 'flow' || (s.text && s.text.trim())); // drop any step emptied by stripping
+  // Bucket D: never re-send a line that's a verbatim repeat of the PREVIOUS setter turn (the "you just asked me the same thing again" call-out)
+  const prevOut = [...(c.messages || [])].reverse().find(m => m.dir === 'out' && m.text && !/^🎙️|^⚡/.test(m.text));
+  const prevNorm = prevOut ? _normMsg(prevOut.text) : '';
+  if (prevNorm && prevNorm.length > 20) {
+    const deduped = out.filter(s => s.type === 'flow' || _normMsg(s.text) !== prevNorm);
+    if (deduped.some(s => s.type === 'message')) out = deduped; // only drop if a real message still remains (never go empty)
+  }
+  return out;
 }
 // keyword-match the lead's reply to the best branch — the "never die" fallback when the model fumbles
 function _heuristicChoice(leadText, opts) {
