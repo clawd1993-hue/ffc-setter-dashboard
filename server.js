@@ -935,6 +935,7 @@ app.post('/api/flow-layout', async (req, res) => {
 // ---- Simulation review dashboard: sims + the human comment bank (stored as special rows) ----
 const SIMS_ID = '__sims__';
 const SIM_COMMENTS_ID = '__sim_comments__';
+const SIM_COUNTER_ID = '__sim_counter__'; // global ever-incrementing sim-number so ids never repeat across runs (keeps comments pinned to their exact convo)
 let simsMem = null, simCommentsMem = null;
 async function getSpecial(id, memFallback) {
   if (USE_DB) {
@@ -1063,16 +1064,20 @@ app.post('/api/sim-run', async (req, res) => {
   (async () => {
     const { AVATARS, ANSWER_STYLES, CURVEBALLS } = SIM_LIB;
     let out = append ? ((await getSpecial(SIMS_ID, simsMem)) || []) : [];
-    const base = out.length;
+    // GLOBAL, never-reused sim ids — so review comments stay pinned to the exact convo they were written on (ids never collide across runs)
+    const _storedCounter = await getSpecial(SIM_COUNTER_ID, null);
+    let counter = (typeof _storedCounter === 'number') ? _storedCounter : 0;
+    if (typeof (req.body && req.body.startAt) === 'number') counter = Math.max(counter, req.body.startAt - 1); // optional: force the starting number (startAt:9 → ids begin at 009)
     for (let i = 0; i < n; i++) {
       const avatar = AVATARS[i % AVATARS.length];
       const forceStyle = req.body && req.body.style; // optional: force an answer style (e.g. "goes_silent") to test a specific path
       const style = (forceStyle && ANSWER_STYLES.find(s => s.id === forceStyle)) || ANSWER_STYLES[Math.floor(Math.random() * ANSWER_STYLES.length)];
       const cb = Math.random() < 0.4 ? CURVEBALLS[Math.floor(Math.random() * CURVEBALLS.length)] : null;
-      try { out.push(await runOneSim(base + i + 1, avatar, style, cb, brain)); } catch (e) {}
+      try { out.push(await runOneSim(counter + i + 1, avatar, style, cb, brain)); } catch (e) {}
       simsMem = out; await putSpecial(SIMS_ID, '(sims)', out); // save progressively so they appear as they finish
       simRunStatus.done = i + 1;
     }
+    await putSpecial(SIM_COUNTER_ID, '(sim counter)', counter + n); // advance so the next run keeps climbing — never reuse an id
     simRunBusy = false; simRunStatus.running = false;
   })();
 });
