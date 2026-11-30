@@ -385,7 +385,32 @@ async function suggestV2(c) {
     const lastIn = [...c.messages].reverse().find(m => m.dir === 'in');
     const recent = transcriptOf(c).split('\n').slice(-6).join('\n');
     const Anthropic = require('@anthropic-ai/sdk'); const client = new Anthropic({ apiKey: ANTHROPIC_API_KEY });
-    // --- CALL A (tiny, near-unbreakable): pick a branch + note facts + opener. NO bracket-filling here. ---
+    // --- TRIAGE CALL (atomic, ONE job): did the lead ask something we must HANDLE before advancing? price / known-FAQ / novel-defer / none.
+    // Kept SEPARATE from routing so the FAQ check is never dropped (the overloaded single call missed ~50% of scam-type Qs). ---
+    let deferText = '';
+    const sysT = `Triage ONE DM from a lead to an FFC (Faceless Funnel Challenge) setter. Decide if the lead's LAST message contains something we must HANDLE before continuing the script. Pick ONE kind.
+You (the setter) just said: "${_msgText(cur)}"
+The lead just replied: "${lastIn ? lastIn.text : ''}"
+Kinds:
+- "price": they asked about PRICE / COST / how much it is / payment plans.
+- "faq": their message matches ONE of these FAQs — give its id in "faqId":
+${FAQS.map(f => `   ${f.id}: ${f.trigger}`).join('\n')}
+- "defer": a GENUINE question / request for info that is NOT price and matches NO FAQ above, AND the line you just said doesn't answer it.
+- "none": no real question — they just answered / reacted / agreed, OR asked something your last line already covers, OR it's rhetorical ("why wait right?").
+RULES: If it matches a FAQ, ALWAYS pick "faq" (that's our best answer — never skip it). Only "defer" when it's a real question with NO matching FAQ. When torn between "defer" and "none", pick "none".
+For "defer" ONLY, write "deferText": "<short warm ack naming their specific ask>, I'll make sure we get into exactly that, let me just get a quick feel for your situation first" — ONE sentence, acknowledge only, give NO actual answer/number/claim, and do NOT mention a "call" (they may not know one exists yet).
+Output ONLY compact JSON: {"kind":"price|faq|defer|none","faqId":null,"deferText":""}`;
+    let triage = null;
+    for (let a = 0; a < 2 && !triage; a++) {
+      const r = await client.messages.create({ model: 'claude-sonnet-5', max_tokens: 160, system: sysT, messages: [{ role: 'user', content: 'Triage. JSON only.' }] }).catch(() => null);
+      const txt = r ? ((r.content.find(b => b.type === 'text') || {}).text || '') : '';
+      try { const i = txt.indexOf('{'), j = txt.lastIndexOf('}'); triage = JSON.parse(txt.slice(i, j + 1)); } catch (e) {}
+    }
+    triage = triage || { kind: 'none' };
+    if (triage.kind === 'faq' && triage.faqId) { faq = FAQS.find(f => f.id === triage.faqId) || null; if (faq && /price|cost|payment/i.test(faq.id)) faq = null; }
+    else if (triage.kind === 'price') priceReply = 'price'; // non-empty flag → the price ladder picks the exact rung line
+    else if (triage.kind === 'defer') deferText = (triage.deferText || '').trim();
+    // --- CALL A (tiny, near-unbreakable): pick a branch + note facts + opener. Question-handling is OWNED by TRIAGE above. ---
     const sysA = `You are Paul, an FFC DM setter on a SCRIPTED flow. Decide the ONE next move. Keep it tiny.
 
 HARD RULES (obey):
@@ -398,16 +423,11 @@ The lead just replied: "${lastIn ? lastIn.text : ''}"
 Pick the ONE option that matches how they answered:
 ${opts.map((o, i) => `${i}. WHEN ${o.condition} → "${o.text.slice(0, 110)}"`).join('\n')}
 
-RULES: If the lead ANSWERED your question, advance — pick the numbered option. Use "stay" when they did NOT answer it — e.g. they only asked a question of their own (you'll set faqId OR deferQuestion) or made an off-topic aside — so we handle that and re-ask, instead of guessing a branch they never chose.
+RULES: If the lead ANSWERED your question, advance — pick the numbered option. Use "stay" when they did NOT answer it — e.g. they only asked a question of their own, or made an off-topic aside — so we handle that separately and re-ask, instead of guessing a branch they never chose. (Any question/price/FAQ they raised is already being handled by a separate step — you ONLY decide routing here.)
 The scripted line is sent VERBATIM — it already has its own opener. Do NOT write your own acknowledgment on top of it.
 - "openerSwap": usually EMPTY. Fill it with 1-3 words ONLY if the scripted line's opener would be tone-deaf — i.e. the lead just shared something HEAVY/negative (loss, bad news, real distress) AND the script opens upbeat ("Nice", "Love that", "Perfect"). Then give a short fitting replacement for just that opener, e.g. "Damn, sorry to hear that". It REPLACES the script's first word only; it never adds on top.
-- "priceReply": EMPTY unless the lead EXPLICITLY asks about the PRICE / COST / how much it is / payment plans — then put ANY non-empty value (the exact wording is replaced in code). Do NOT set it just because they mention money, being broke, bills, or affordability in passing — only an actual question about what it costs. (still pick the forward option).${Object.keys(c.addressed).length ? ` Already addressed: ${Object.keys(c.addressed).join(', ')} — do NOT repeat those; if the lead is BLOCKING (refuses to move until they get a number, e.g. "just tell me the number"), set priceReply to EXACTLY: "${(SAY_ONCE.find(s => c.addressed[s.topic]) || {}).escalation || ''}"` : ''}
 If you are about to send the BOOKING LINK, also flag whether the lead still has an unresolved question: "preBookQuestion" = true if their last message raised a QUESTION or a CONDITION the booking line doesn't answer (NOT a plain yes or just excitement); "preBookPrice" = true if that question is specifically about price/cost/payment.
-- "faqId": the lead may throw a RANDOM QUESTION that none of the options answer (e.g. "is this legit?", "do I need followers?"). If their last message clearly matches ONE of these FAQs, set "faqId" to its id so we answer it before continuing. Otherwise "faqId": null. PRICE/cost/payment questions are NOT FAQs (handled separately) — never set faqId for those. Still pick the best "choice" too (they may have both answered AND asked).
-FAQs:
-${FAQS.map(f => `- ${f.id}: ${f.trigger}`).join('\n')}
-- "deferQuestion": NEVER leave a real question from the lead unacknowledged. Fill this whenever the lead's last message asks a GENUINE question / wants info, UNLESS it's price (handled) or matches a FAQ above (handled) or your scripted line you're about to send DIRECTLY answers it. The test: does the message you're about to send actually respond to what they asked? If not, set deferQuestion. SET IT for things like: "how do I get that DFY thing?", "why does that matter?", "is there a payment plan?", "how does the done-for-you part work?", "what do I actually do?". LEAVE EMPTY for: a plain answer with no question, excitement, or a rhetorical ("why wait right?", "makes sense right?"). It must ACKNOWLEDGE the specific thing they asked, say we'll get to it, and hand back — do NOT actually answer it, give any detail, number, promise, or claim. SHAPE (fill only the first part): "<short warm ack naming their specific ask>, I'll make sure we get into exactly that, let me just get a quick feel for your situation first". ONE short sentence, no "call" mention (they may not know one exists yet).
-Output ONLY compact JSON: {"choice":<number or "stay">,"openerSwap":"","priceReply":"","preBookQuestion":false,"preBookPrice":false,"faqId":null,"deferQuestion":"","facts":{"<key>":"<value learned this turn>"},"holdingReply":"<only if stay>"}`;
+Output ONLY compact JSON: {"choice":<number or "stay">,"openerSwap":"","preBookQuestion":false,"preBookPrice":false,"facts":{"<key>":"<value learned this turn>"},"holdingReply":"<only if stay>"}`;
     let parsed = null;
     for (let a = 0; a < 2 && !parsed; a++) {
       const r = await client.messages.create({ model: 'claude-sonnet-5', max_tokens: 250, system: sysA, messages: [{ role: 'user', content: 'Decide. JSON only.' }] }).catch(() => null);
@@ -416,10 +436,8 @@ Output ONLY compact JSON: {"choice":<number or "stay">,"openerSwap":"","priceRep
     }
     // INVARIANT: a non-terminal node NEVER dies. If the model failed, keyword-advance instead of ending.
     if (!parsed) parsed = { choice: _heuristicChoice(lastIn ? lastIn.text : '', opts), facts: {} };
-    openerSwap = (parsed.openerSwap || '').trim(); priceReply = (parsed.priceReply || '').trim();
+    openerSwap = (parsed.openerSwap || '').trim(); // priceReply / faq / deferText already set by TRIAGE above
     preBookQuestion = parsed.preBookQuestion === true; preBookPrice = parsed.preBookPrice === true;
-    if (parsed.faqId) { faq = FAQS.find(f => f.id === parsed.faqId) || null; if (faq && /price|cost|payment/i.test(faq.id)) faq = null; } // price is never an FAQ — defer to the price machinery
-    const deferQuestion = (parsed.deferQuestion || '').trim(); // novel question not covered by a FAQ/price/next line → acknowledge-and-defer (claimless; routed through the FAQ path below)
     if (c.pastGate) priceReply = ''; // from the Gate onward, money talk is on-script — the branches handle it, no deflection
     // PRICE-BLOCKER LADDER (code-owned, deterministic — the model only FLAGS that price came up via a non-empty priceReply;
     // code decides the exact line so it can NEVER paraphrase or repeat). Rungs, each fires at most once:
@@ -431,7 +449,7 @@ Output ONLY compact JSON: {"choice":<number or "stay">,"openerSwap":"","priceRep
       else priceReply = PRICE_HOLD_SHORT;                                                          // rung 4+
       if (!faq) faq = { id: '__pd__', answer: priceReply }; // route price through the SAME path as an FAQ: deflect = bubble 1, "and so [script]" = bubble 2
     }
-    if (!faq && deferQuestion) faq = { id: '__defer__', answer: deferQuestion }; // precedence: price → known FAQ → defer. A novel question gets acknowledged (bubble 1) + bridged back to script (bubble 2)
+    if (!faq && deferText) faq = { id: '__defer__', answer: deferText }; // precedence: price → known FAQ → defer. A novel question gets acknowledged (bubble 1) + bridged back to script (bubble 2)
     if (parsed.facts && typeof parsed.facts === 'object') Object.assign(c.leadProfile, parsed.facts);
     if (parsed.choice === 'stay' || parsed.choice === -1) { stay = true; holding = (parsed.holdingReply || '').trim(); }
     else { let idx = parseInt(parsed.choice, 10); if (isNaN(idx) || !opts[idx]) idx = _heuristicChoice(lastIn ? lastIn.text : '', opts); target = byId[opts[idx].id]; }
