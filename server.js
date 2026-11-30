@@ -385,14 +385,20 @@ async function suggestV2(c) {
     const opts = nextOptions(tree, cur.id);
     if (!opts.length) return { steps: [], empty: true, done: true }; // terminal reached
     const lastIn = [...c.messages].reverse().find(m => m.dir === 'in');
+    // BURST AWARENESS: leads fire several bubbles in a row. Collect ALL consecutive inbound messages since our last outbound
+    // and treat them as ONE lead turn — otherwise triage/routing would only ever read the final bubble and miss the rest.
+    const _burst = []; for (let k = c.messages.length - 1; k >= 0; k--) { if (c.messages[k].dir === 'in') _burst.unshift(c.messages[k]); else break; }
+    const _burstPlain = _burst.map(m => m.text).join(' ') || (lastIn ? lastIn.text : ''); // raw, for regex scans + bracket grounding
+    const lastBurstText = _burst.length > 1 ? _burst.map((m, i) => `(msg ${i + 1}) ${m.text}`).join('\n') : _burstPlain; // labeled sequence when it's a real burst
+    const _burstNote = _burst.length > 1 ? '\n(The lead sent several messages in a row — treat them as ONE turn. Respond to their overall / most recent intent; a later message can cancel or override an earlier one.)' : '';
     const recent = transcriptOf(c).split('\n').slice(-6).join('\n');
     const Anthropic = require('@anthropic-ai/sdk'); const client = new Anthropic({ apiKey: ANTHROPIC_API_KEY });
     // --- TRIAGE CALL (atomic, ONE job): did the lead ask something we must HANDLE before advancing? price / known-FAQ / novel-defer / none.
     // Kept SEPARATE from routing so the FAQ check is never dropped (the overloaded single call missed ~50% of scam-type Qs). ---
     let deferText = '', escalate = null;
-    const sysT = `Triage ONE DM from a lead to an FFC (Faceless Funnel Challenge) setter. Decide if the lead's LAST message contains something we must HANDLE before continuing the script. Pick ONE kind.
+    const sysT = `Triage the lead's latest DM(s) to an FFC (Faceless Funnel Challenge) setter. Decide if what the lead just sent contains something we must HANDLE before continuing the script. Pick ONE kind.
 You (the setter) just said: "${_msgText(cur)}"
-The lead just replied: "${lastIn ? lastIn.text : ''}"
+The lead just replied: "${lastBurstText}"${_burstNote}
 Kinds:
 - "price": they asked about the cost of the PROGRAM / ELITE / packages — how much IT costs, or payment plans for it. NOTE: a question about whether the CALL costs anything / "is the call free" is NOT price (the call is free — that's the "call_free" FAQ below). Pick "faq" for that, not "price".
 - "faq": their message matches ONE of these FAQs — give its id in "faqId":
@@ -415,7 +421,7 @@ Output ONLY compact JSON: {"kind":"price|faq|defer|none|escalate","faqId":null,"
     else if (triage.kind === 'defer') deferText = (triage.deferText || '').trim();
     else if (triage.kind === 'escalate') escalate = { reason: (triage.escalateReason || 'uncertain') };
     // HARD-STOPPER structural triggers — don't rely on the model alone for the dangerous ones:
-    const _ll = (lastIn && lastIn.text || '').toLowerCase();
+    const _ll = (_burstPlain || '').toLowerCase(); // scan the WHOLE burst — abuse/human-request may be in an earlier bubble, not the last
     if (/\b(real (person|human)|speak to (a |an )?(real )?(human|person|someone|rep|agent|advisor)|talk to (a |an )?(real )?(human|person|someone|rep|agent)|are you (a )?bot|is this (a )?bot|actual human)\b/.test(_ll)) escalate = { reason: 'human_request' }; // explicit human request always wins
     else if (/\b(kill myself|suicide|self[- ]?harm|end my life|want to die)\b/.test(_ll)) escalate = { reason: 'crisis' };
     else if (!faq && !priceReply && !deferText && (c.noProgress || 0) >= 3) escalate = escalate || { reason: 'stuck' }; // stuck/looping with nothing new to say → hand off, don't grind
@@ -431,7 +437,7 @@ ${(tree.rules || []).map(r => '- ' + r).join('\n')}
 
 You just sent: "${_msgText(cur)}"
 What you know about this lead: ${JSON.stringify(c.leadProfile)}
-The lead just replied: "${lastIn ? lastIn.text : ''}"
+The lead just replied: "${lastBurstText}"${_burstNote}
 
 Pick the ONE option that matches how they answered:
 ${opts.map((o, i) => `${i}. WHEN ${o.condition} → "${o.text.slice(0, 110)}"`).join('\n')}
@@ -449,7 +455,7 @@ Output ONLY compact JSON: {"read":"<few words: what they actually answered>","ch
       try { const i = txt.indexOf('{'), j = txt.lastIndexOf('}'); parsed = JSON.parse(txt.slice(i, j + 1)); } catch (e) {}
     }
     // INVARIANT: a non-terminal node NEVER dies. If the model failed, keyword-advance instead of ending.
-    if (!parsed) parsed = { choice: _heuristicChoice(lastIn ? lastIn.text : '', opts), facts: {} };
+    if (!parsed) parsed = { choice: _heuristicChoice(_burstPlain, opts), facts: {} };
     openerSwap = (parsed.openerSwap || '').trim(); // priceReply / faq / deferText already set by TRIAGE above
     preBookQuestion = parsed.preBookQuestion === true; preBookPrice = parsed.preBookPrice === true;
     if (c.pastGate) priceReply = ''; // from the Gate onward, money talk is on-script — the branches handle it, no deflection
@@ -466,7 +472,7 @@ Output ONLY compact JSON: {"read":"<few words: what they actually answered>","ch
     if (!faq && deferText) faq = { id: '__defer__', answer: deferText }; // precedence: price → known FAQ → defer. A novel question gets acknowledged (bubble 1) + bridged back to script (bubble 2)
     if (parsed.facts && typeof parsed.facts === 'object') Object.assign(c.leadProfile, parsed.facts);
     if (parsed.choice === 'stay' || parsed.choice === -1) { stay = true; holding = (parsed.holdingReply || '').trim(); }
-    else { let idx = parseInt(parsed.choice, 10); if (isNaN(idx) || !opts[idx]) idx = _heuristicChoice(lastIn ? lastIn.text : '', opts); target = byId[opts[idx].id]; }
+    else { let idx = parseInt(parsed.choice, 10); if (isNaN(idx) || !opts[idx]) idx = _heuristicChoice(_burstPlain, opts); target = byId[opts[idx].id]; }
     // --- loop guards ---
     if (stay && c.stayed[cur.id]) { stay = false; target = byId[(opts.find(o => !c.sent.has(o.id)) || opts[0]).id]; }
     else if (stay) { c.stayed[cur.id] = 1; }
@@ -474,13 +480,13 @@ Output ONLY compact JSON: {"read":"<few words: what they actually answered>","ch
     thought = stay ? 'off-script aside → brief hold, then re-ask' : `→ ${target.id}`;
     // deterministic backstop at the booking step — a flaky model flag must NOT drop a real question
     if (!stay && target && firesBooking(target)) {
-      const ll = (lastIn && lastIn.text || '').toLowerCase();
+      const ll = (_burstPlain || '').toLowerCase();
       if (/\b(price|cost|how much|payment plan|afford|expensive|cheaper|installment|instal|pay)\b/.test(ll)) { preBookQuestion = true; preBookPrice = true; }
       else if (ll.includes('?') || /\b(before i book|need to know|how long|is it legit|scam|guarantee|refund)\b/.test(ll)) preBookQuestion = true;
     }
     // --- CALL B (only if the chosen block has [ ] brackets): fill them in isolation ---
     if (!stay && target && /\[[^\]]+\]/.test(_msgText(target))) {
-      brackets = await _fillBracketsAI(client, target, c.leadProfile, lastIn ? lastIn.text : '', recent);
+      brackets = await _fillBracketsAI(client, target, c.leadProfile, _burstPlain, recent);
     }
   }
   // compose (text always comes from the node → can't be blank)
@@ -979,14 +985,15 @@ app.post('/api/faqs', async (req, res) => { const faqs = req.body && req.body.fa
 const SIM_LIB = (() => { try { return require('./sim/avatars'); } catch (e) { return { AVATARS: [], ANSWER_STYLES: [], CURVEBALLS: [] }; } })();
 let simRunBusy = false, simRunStatus = { running: false, done: 0, total: 0, startedAt: 0 };
 
-async function leadReply(avatar, style, curveball, transcript, firstTurn) {
+async function leadReply(avatar, style, curveball, transcript, firstTurn, burst) {
   const Anthropic = require('@anthropic-ai/sdk');
   const client = new Anthropic({ apiKey: ANTHROPIC_API_KEY });
+  const burstLine = burst ? `\nTHIS TIME, fire off your reply as 2-3 SEPARATE quick text bubbles the way people really do (e.g. a thought, then another, then a quick afterthought/question/"actually nvm" correction). Put EACH bubble on its OWN line, nothing else — no numbering, no quotes.` : '';
   const sys = `You are a REAL person texting an Instagram DM setter from FFC. You are NOT an AI and never say you are.
 What you know: you bought the $6.95 Faceless Funnel Challenge (learn to make money online selling digital products by posting FACELESS reels on Instagram). You watched the Elite webinar so you know a DONE-FOR-YOU program exists — but you do NOT know its price or backend. You text casually: lowercase, short, the odd typo, emojis sometimes.
 YOUR CHARACTER (${avatar.label}): ${avatar.mindset}. Money: ${avatar.money}. You naturally lean toward: ${avatar.leans}. ${avatar.note}
 HOW YOU TEXT (${style.id}): ${style.note}${curveball ? `\nAt a natural moment in the chat you will: ${curveball}.` : ''}
-Reply with ONLY your next message as this person — no narration, no quotes, no labels. React naturally to what the setter just said.`;
+Reply with ONLY your next message as this person — no narration, no quotes, no labels. React naturally to what the setter just said.${burstLine}`;
   const r = await client.messages.create({
     model: 'claude-sonnet-5', max_tokens: 160, system: sys,
     messages: [{ role: 'user', content: `Conversation so far (you are "Lead"):\n${transcript || '(the setter is about to message you)'}\n\nWrite your next reply as the lead.${firstTurn ? ' This is the very start.' : ''}` }],
@@ -1034,9 +1041,10 @@ async function runOneSim(idx, avatar, style, curveball, version) {
     }
     if (booked) break;
     const transcript = turns.map(x => `${x.role === 'lead' ? 'Lead' : 'Setter'}: ${x.text}`).join('\n');
-    let reply = '...'; try { reply = await leadReply(avatar, style, curveball, transcript, t === 0); } catch (e) {}
-    turns.push({ role: 'lead', text: reply });
-    c.messages.push({ dir: 'in', text: reply, t: Date.now() });
+    const burst = t > 0 && Math.random() < 0.25; // ~1 in 4 lead turns comes as a multi-bubble burst — proves the brain merges them
+    let reply = '...'; try { reply = await leadReply(avatar, style, curveball, transcript, t === 0, burst); } catch (e) {}
+    const bubbles = burst ? reply.split('\n').map(s => s.trim()).filter(Boolean).slice(0, 3) : [reply];
+    for (const b of bubbles) { turns.push({ role: 'lead', text: b }); c.messages.push({ dir: 'in', text: b, t: Date.now() }); } // each bubble = its own inbound; the brain collects the whole burst next turn
   }
   return { id: `sim_${version}_${String(idx).padStart(3, '0')}`, brain: version, avatar: avatar.label, answerStyle: style.id, curveball: curveball || null, status: 'unreviewed', outcome: booked ? 'booked' : handoff ? 'handoff' : 'ended', handoffReason: handoff || undefined, turns, profile: c.leadProfile || undefined };
 }
@@ -1046,7 +1054,9 @@ app.get('/api/sim-run', (_req, res) => { res.set('Cache-Control', 'no-store'); r
 app.get('/api/sim-debug', async (req, res) => {
   res.set('Cache-Control', 'no-store');
   const nodeId = req.query.node || 'b_w';
-  const c = { messages: [{ dir: 'out', text: 'prev', t: 1 }, { dir: 'in', text: req.query.say || 'honestly im just broke, bills piling up and need money fast', t: 2 }], nodeId, mode: 'approve', leadProfile: { urgency: 'broke' }, sent: new Set([nodeId]), pastGate: req.query.pg === '1', addressed: req.query.priced === '1' ? { price: true } : {}, priceEscalated: req.query.esc === '1', priceFinalPushed: req.query.finalpush === '1', answeredFaqs: req.query.answered ? String(req.query.answered).split(',') : [] };
+  // say supports `||`-separated bubbles to probe a BURST: say=how much||actually nvm just send the link → two consecutive inbound messages
+  const _sayBubbles = String(req.query.say || 'honestly im just broke, bills piling up and need money fast').split('||').map(s => s.trim()).filter(Boolean);
+  const c = { messages: [{ dir: 'out', text: 'prev', t: 1 }, ..._sayBubbles.map((text, i) => ({ dir: 'in', text, t: 2 + i }))], nodeId, mode: 'approve', leadProfile: { urgency: 'broke' }, sent: new Set([nodeId]), pastGate: req.query.pg === '1', addressed: req.query.priced === '1' ? { price: true } : {}, priceEscalated: req.query.esc === '1', priceFinalPushed: req.query.finalpush === '1', answeredFaqs: req.query.answered ? String(req.query.answered).split(',') : [] };
   try {
     const tree = await getSpecial(SIM_TREE_ID, simTreeMem);
     const diag = { treeLoaded: !!(tree && tree.nodes), nodeCount: tree && tree.nodes ? tree.nodes.length : 0, hasNode: !!(tree && tree.nodes && tree.nodes.find(n => n.id === nodeId)), opts: tree && tree.nodes ? nextOptions(tree, nodeId).map(o => o.id) : [] };
