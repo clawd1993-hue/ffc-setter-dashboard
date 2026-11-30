@@ -393,7 +393,7 @@ async function suggestV2(c) {
 You (the setter) just said: "${_msgText(cur)}"
 The lead just replied: "${lastIn ? lastIn.text : ''}"
 Kinds:
-- "price": they asked about PRICE / COST / how much it is / payment plans.
+- "price": they asked about the cost of the PROGRAM / ELITE / packages — how much IT costs, or payment plans for it. NOTE: a question about whether the CALL costs anything / "is the call free" is NOT price (the call is free — that's the "call_free" FAQ below). Pick "faq" for that, not "price".
 - "faq": their message matches ONE of these FAQs — give its id in "faqId":
 ${FAQS.map(f => `   ${f.id}: ${f.trigger}`).join('\n')}
 - "defer": a GENUINE question / request for info that is NOT price and matches NO FAQ above, AND the line you just said doesn't answer it.
