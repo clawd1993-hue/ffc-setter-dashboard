@@ -372,6 +372,7 @@ async function suggestV2(c) {
   c.stayed = c.stayed || {};         // nodes we've already "stayed"/deflected on once
   c.addressed = c.addressed || {};   // topics already handled (price…) — don't re-explain, just acknowledge + advance
   c.pastGate = c.pastGate || false;  // once the Gate is reached, the script itself handles money → no standalone price deflection
+  c.answeredFaqs = c.answeredFaqs || []; // FAQ ids already answered this convo → don't re-paste the same canned line (Bucket D)
   if (c.sent.has('gate')) c.pastGate = true; // timing-proof: once the Gate node has EVER been sent, we're post-gate on every later turn (covers stay/advance/chain edge cases)
   const firstMove = !c.messages.some(m => m.dir === 'out');
   let target = null, openerSwap = '', priceReply = '', brackets = {}, thought = '', stay = false, holding = '', preBookQuestion = false, preBookPrice = false, faq = null;
@@ -397,7 +398,7 @@ Kinds:
 ${FAQS.map(f => `   ${f.id}: ${f.trigger}`).join('\n')}
 - "defer": a GENUINE question / request for info that is NOT price and matches NO FAQ above, AND the line you just said doesn't answer it.
 - "none": no real question — they just answered / reacted / agreed, OR asked something your last line already covers, OR it's rhetorical ("why wait right?").
-RULES: If it matches a FAQ, ALWAYS pick "faq" (that's our best answer — never skip it). Only "defer" when it's a real question with NO matching FAQ. When torn between "defer" and "none", pick "none".
+RULES: If it matches a FAQ, ALWAYS pick "faq" (that's our best answer — never skip it). Only "defer" when it's a real question with NO matching FAQ. When torn between "defer" and "none", pick "none".${c.answeredFaqs.length ? `\nALREADY ANSWERED earlier — do NOT re-send these canned answers: [${c.answeredFaqs.join(', ')}]. If the lead pushes the SAME one again, do NOT pick "faq"; pick "defer" with deferText = a brief "Totally hear you, like I mentioned [one-line gist of it]" acknowledgment (no new claim), so we don't robotically repeat ourselves.` : ''}
 For "defer" ONLY, write "deferText": "<short warm ack naming their specific ask>, I'll make sure we get into exactly that, let me just get a quick feel for your situation first" — ONE sentence, acknowledge only, give NO actual answer/number/claim, and do NOT mention a "call" (they may not know one exists yet).
 Output ONLY compact JSON: {"kind":"price|faq|defer|none","faqId":null,"deferText":""}`;
     let triage = null;
@@ -407,7 +408,7 @@ Output ONLY compact JSON: {"kind":"price|faq|defer|none","faqId":null,"deferText
       try { const i = txt.indexOf('{'), j = txt.lastIndexOf('}'); triage = JSON.parse(txt.slice(i, j + 1)); } catch (e) {}
     }
     triage = triage || { kind: 'none' };
-    if (triage.kind === 'faq' && triage.faqId) { faq = FAQS.find(f => f.id === triage.faqId) || null; if (faq && /price|cost|payment/i.test(faq.id)) faq = null; }
+    if (triage.kind === 'faq' && triage.faqId) { faq = FAQS.find(f => f.id === triage.faqId) || null; if (faq && /price|cost|payment/i.test(faq.id)) faq = null; if (faq && !c.answeredFaqs.includes(faq.id)) c.answeredFaqs.push(faq.id); } // track so a repeat routes to a short "like I mentioned" defer instead of re-pasting
     else if (triage.kind === 'price') priceReply = 'price'; // non-empty flag → the price ladder picks the exact rung line
     else if (triage.kind === 'defer') deferText = (triage.deferText || '').trim();
     // --- CALL A (tiny, near-unbreakable): pick a branch + note facts + opener. Question-handling is OWNED by TRIAGE above. ---
@@ -1017,7 +1018,7 @@ app.get('/api/sim-run', (_req, res) => { res.set('Cache-Control', 'no-store'); r
 app.get('/api/sim-debug', async (req, res) => {
   res.set('Cache-Control', 'no-store');
   const nodeId = req.query.node || 'b_w';
-  const c = { messages: [{ dir: 'out', text: 'prev', t: 1 }, { dir: 'in', text: req.query.say || 'honestly im just broke, bills piling up and need money fast', t: 2 }], nodeId, mode: 'approve', leadProfile: { urgency: 'broke' }, sent: new Set([nodeId]), pastGate: req.query.pg === '1', addressed: req.query.priced === '1' ? { price: true } : {}, priceEscalated: req.query.esc === '1', priceFinalPushed: req.query.finalpush === '1' };
+  const c = { messages: [{ dir: 'out', text: 'prev', t: 1 }, { dir: 'in', text: req.query.say || 'honestly im just broke, bills piling up and need money fast', t: 2 }], nodeId, mode: 'approve', leadProfile: { urgency: 'broke' }, sent: new Set([nodeId]), pastGate: req.query.pg === '1', addressed: req.query.priced === '1' ? { price: true } : {}, priceEscalated: req.query.esc === '1', priceFinalPushed: req.query.finalpush === '1', answeredFaqs: req.query.answered ? String(req.query.answered).split(',') : [] };
   try {
     const tree = await getSpecial(SIM_TREE_ID, simTreeMem);
     const diag = { treeLoaded: !!(tree && tree.nodes), nodeCount: tree && tree.nodes ? tree.nodes.length : 0, hasNode: !!(tree && tree.nodes && tree.nodes.find(n => n.id === nodeId)), opts: tree && tree.nodes ? nextOptions(tree, nodeId).map(o => o.id) : [] };
