@@ -1002,10 +1002,9 @@ function fuTags(c) {
   if (step >= 5) return ['cold'];         // FU5 break-up done → Cold (reopens to review if they ever reply)
   const anchor = c.fuAnchorT || last.t;   // clock start for this rung (fallback: last setter msg)
   if ((Date.now() - anchor) / 3600000 < FU_GAPS_H[step]) return ['replied']; // dormant until this rung is due
-  const n = step + 1, tags = [];          // rung n is ACTIVE — show in the boxes not yet cleared this rung
-  if (!c.fuDm) tags.push('fu' + n);
-  if (n <= FU_EMAIL_RUNGS && !c.fuEm) tags.push('fue' + n);
-  return tags.length ? tags : ['replied'];
+  const n = step + 1;                      // rung n is ACTIVE — ONE box (fu_n) holds both the DM nudge + the email draft
+  const dmDone = !!c.fuDm, emDone = (n > FU_EMAIL_RUNGS) || !!c.fuEm;
+  return (dmDone && emDone) ? ['replied'] : ['fu' + n]; // stays in the box until BOTH channels are sent
 }
 const statusOf = (c) => fuTags(c)[0]; // primary single status (back-compat for existing callers)
 // advance the ladder when the setter actually SENDS on a due rung. channel = 'dm' | 'email'.
@@ -1014,8 +1013,9 @@ function fuAdvance(c, channel) {
   const anchor = c.fuAnchorT || ((c.messages.at(-1) || {}).t) || Date.now();
   if ((Date.now() - anchor) / 3600000 < FU_GAPS_H[step]) return; // rung not due → not an FU send, leave the ladder
   const n = step + 1;
-  if (channel === 'dm') c.fuDm = true; else c.fuEm = true;
-  if (c.fuDm && (c.fuEm || n > FU_EMAIL_RUNGS)) {               // rung fully handled → dormant, start next rung's clock
+  if (channel === 'dm') { c.fuDm = true; delete c.fuSuggestion; }    // DM sent → clear its card (email card stays)
+  else { c.fuEm = true; delete c.emailFuSuggestion; }                // email sent → clear its card (DM card stays)
+  if (c.fuDm && (c.fuEm || n > FU_EMAIL_RUNGS)) {                    // BOTH done → clear the box, dormant, start next rung's clock
     c.fuStep = step + 1; c.fuDm = false; c.fuEm = false; c.fuAnchorT = Date.now();
     delete c.fuSuggestion; delete c.emailFuSuggestion;
   }
@@ -1032,26 +1032,25 @@ app.get('/api/conversation/:id', async (req, res) => {
   if (c.realName && /^Lead \d{4}$/.test(c.name || '')) { c.name = c.realName; touch(c); }
   // Follow-Up suggestion: if this lead is overdue (fu1..fu5) and we spoke last, draft the next
   // nudge (once per step). Non-blocking — the thread auto-refreshes to pick it up in a few sec.
-  const tags = fuTags(c);
+  const rungM = fuTags(c).map(t => /^fu([1-5])$/.exec(t)).find(Boolean); // the active rung (one box holds both channels)
   if (req.query.refu) { delete c.fuSuggestion; delete c.emailFuSuggestion; } // ?refu=1 forces fresh drafts
-  // DM FU draft — if a DM rung (fu1-5) is active
-  const dmM = tags.map(t => /^fu([1-5])$/.exec(t)).find(Boolean);
-  if (dmM) {
-    const step = parseInt(dmM[1], 10);
-    if ((!c.fuSuggestion || c.fuSuggestion.step !== step) && (!c.fuSuggestion || !c.fuSuggestion.pending)) {
-      c.fuSuggestion = { text: '', step, pending: true, t: Date.now() };
-      generateFuSuggestion(c, step).catch(() => {}); // fire-and-forget
-    }
-  } else if (c.fuSuggestion) delete c.fuSuggestion;
-  // EMAIL FU draft — if an email rung (fue1-3) is active
-  const emM = tags.map(t => /^fue([1-3])$/.exec(t)).find(Boolean);
-  if (emM) {
-    const step = parseInt(emM[1], 10);
-    if ((!c.emailFuSuggestion || c.emailFuSuggestion.step !== step) && (!c.emailFuSuggestion || !c.emailFuSuggestion.pending)) {
-      c.emailFuSuggestion = { subject: '', body: '', step, pending: true, t: Date.now() };
-      generateEmailFuSuggestion(c, step).catch(() => {}); // fire-and-forget
-    }
-  } else if (c.emailFuSuggestion) delete c.emailFuSuggestion;
+  if (rungM) {
+    const step = parseInt(rungM[1], 10);
+    // DM nudge draft — only if the DM hasn't been sent this rung yet
+    if (!c.fuDm) {
+      if ((!c.fuSuggestion || c.fuSuggestion.step !== step) && (!c.fuSuggestion || !c.fuSuggestion.pending)) {
+        c.fuSuggestion = { text: '', step, pending: true, t: Date.now() };
+        generateFuSuggestion(c, step).catch(() => {});
+      }
+    } else if (c.fuSuggestion) delete c.fuSuggestion;
+    // email draft — only on an email rung (1-3) and only if the email hasn't been sent yet
+    if (step <= FU_EMAIL_RUNGS && !c.fuEm) {
+      if ((!c.emailFuSuggestion || c.emailFuSuggestion.step !== step) && (!c.emailFuSuggestion || !c.emailFuSuggestion.pending)) {
+        c.emailFuSuggestion = { subject: '', body: '', step, pending: true, t: Date.now() };
+        generateEmailFuSuggestion(c, step).catch(() => {});
+      }
+    } else if (c.emailFuSuggestion) delete c.emailFuSuggestion;
+  } else { if (c.fuSuggestion) delete c.fuSuggestion; if (c.emailFuSuggestion) delete c.emailFuSuggestion; }
   res.json(c);
 });
 
