@@ -150,6 +150,45 @@ const sendText = (subscriber_id, text) =>
 // fire a SAVED ManyChat automation (booking/qualify/tag sequence) — THE hand-off
 const sendFlow = (subscriber_id, flow_ns) => mc('/fb/sending/sendFlow', { subscriber_id, flow_ns });
 
+// ---------- Gmail send (support@ via OAuth2, raw Gmail API over fetch — no nodemailer dep) ----------
+const GMAIL_CLIENT_ID = process.env.GMAIL_CLIENT_ID || '';
+const GMAIL_CLIENT_SECRET = process.env.GMAIL_CLIENT_SECRET || '';
+const GMAIL_REFRESH_TOKEN = process.env.GMAIL_REFRESH_TOKEN || '';
+const GMAIL_SEND_AS = process.env.GMAIL_SEND_AS || 'support@facelessfunnelchallenge.com';
+const GMAIL_FROM_NAME = process.env.GMAIL_FROM_NAME || 'Paul from Faceless Funnel Challenge';
+const EMAIL_READY = !!(GMAIL_CLIENT_ID && GMAIL_CLIENT_SECRET && GMAIL_REFRESH_TOKEN);
+let _gmailTok = { token: '', exp: 0 };
+async function gmailAccessToken() {
+  if (_gmailTok.token && Date.now() < _gmailTok.exp) return _gmailTok.token;
+  const body = new URLSearchParams({ client_id: GMAIL_CLIENT_ID, client_secret: GMAIL_CLIENT_SECRET, refresh_token: GMAIL_REFRESH_TOKEN, grant_type: 'refresh_token' });
+  const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body });
+  const j = await r.json();
+  if (!j.access_token) throw new Error('gmail token: ' + JSON.stringify(j).slice(0, 180));
+  _gmailTok = { token: j.access_token, exp: Date.now() + (j.expires_in - 120) * 1000 }; // refresh 2min early
+  return _gmailTok.token;
+}
+// build an RFC822 message and send via the Gmail API as support@. Plain-text (set html=true to send as HTML).
+async function sendGmail({ to, subject, body, html }) {
+  if (!EMAIL_READY) throw new Error('email not configured (GMAIL_* env missing)');
+  if (!to || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) throw new Error('bad recipient email');
+  const token = await gmailAccessToken();
+  const headers = [
+    `From: ${GMAIL_FROM_NAME} <${GMAIL_SEND_AS}>`,
+    `To: ${to}`,
+    `Subject: ${subject || '(no subject)'}`,
+    'MIME-Version: 1.0',
+    `Content-Type: text/${html ? 'html' : 'plain'}; charset="UTF-8"`,
+    'Content-Transfer-Encoding: 7bit',
+  ].join('\r\n');
+  const raw = Buffer.from(headers + '\r\n\r\n' + (body || '')).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const r = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ raw }),
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error('gmail send: ' + JSON.stringify(j).slice(0, 200));
+  return j; // { id, threadId, labelIds }
+}
+
 // ---- automation name <-> flow_ns cache (so the AI can reference flows by name) ----
 // Only these are setter-sendable in the script; hide system/default/untitled flows from the brain.
 const SENDABLE_FLOWS = ['Welcome VN', 'What is FFC', 'FFC Access Link', 'Proof', 'Booking Link'];
@@ -975,6 +1014,26 @@ app.post('/api/send', async (req, res) => {
   if (fuDue) { c.fuSent = parseInt(fuDue, 10); delete c.fuSuggestion; } // this send worked the due rung → advance the pointer in order (next rung paces off this send)
   c.messages.push({ dir: 'out', text: out, t: Date.now() }); c.suggestion = null; c.tag = 'replied'; touch(c);
   res.json({ ok: true, manychat: r });
+});
+
+// 3a) EMAIL — setter sends a 1:1 email from support@ to the lead (human-approved; same SEND_ENABLED gate as DMs).
+// Logged into the convo as an outbound '📧' message so the thread shows the full cross-channel history.
+app.get('/api/email-status', (_req, res) => res.json({ ready: EMAIL_READY, from: GMAIL_SEND_AS, fromName: GMAIL_FROM_NAME }));
+app.post('/api/send-email', async (req, res) => {
+  const { id, to, subject, body } = req.body || {};
+  const c = convo(id); if (!c) return res.status(404).json({ error: 'not found' });
+  const dest = (to || c.email || '').trim();
+  if (!dest) return res.status(400).json({ error: 'no recipient email on this lead' });
+  if (!subject && !body) return res.status(400).json({ error: 'empty email' });
+  if (!EMAIL_READY) return res.json({ ok: false, blocked: true, note: 'Email not configured (GMAIL_* env missing).' });
+  if (!SEND_ENABLED) return res.json({ ok: false, blocked: true, note: 'Sending is OFF (SEND_ENABLED not set). Nothing was emailed.' });
+  try {
+    const r = await sendGmail({ to: dest, subject: (subject || '').trim(), body: (body || '').trim() });
+    if (!c.email) c.email = dest; // remember it
+    c.messages.push({ dir: 'out', channel: 'email', text: `📧 Email → ${dest}\nSubj: ${subject || '(no subject)'}\n\n${body || ''}`, t: Date.now() });
+    c.emailFu = (c.emailFu || 0) + 1; delete c.emailFuSuggestion; touch(c);
+    res.json({ ok: true, gmail: { id: r.id } });
+  } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // 3b) setter approves a MULTI-STEP suggestion (fire automation(s) + message(s)) — run in order
