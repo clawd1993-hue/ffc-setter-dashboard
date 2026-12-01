@@ -801,6 +801,7 @@ app.post('/manychat/inbound', async (req, res) => {
     }
   }
   enrichEmail(c).catch(() => {}); // fire-and-forget: grab saved email on first contact
+  if (text) await refreshFlowMap().catch(() => {}); // load the ManyChat flow-name → ns map (10-min cache) so automation steps resolve — suggestV2 needs this too, not just suggest()
   // BRAIN: suggestV2 (state machine) for gated sids, else the old freeform suggest(). V2 falls back to suggest() if it errors/empties — a convo never ends up with no suggestion.
   let s;
   if (text) {
