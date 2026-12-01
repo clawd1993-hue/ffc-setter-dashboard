@@ -110,6 +110,10 @@
   .fu-suggest .label{font-size:11px;color:#C77700;font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px;}
   .fu-suggest .txt{font-size:14px;line-height:1.45;}
   .fu-suggest .txt.muted{color:var(--muted);font-style:italic;}
+  .fu-suggest.email{background:#EAF2FF;border-color:#A9C7FF;}
+  .fu-suggest.email .label{color:#1a56c4;}
+  .fu-suggest.email .efu-subj{font-size:13px;margin-bottom:6px;color:var(--text);}
+  .fu-suggest.email .efu-body{white-space:normal;}
   .btn.fu-send{background:#F5900B;color:#fff;}
   .btn.fu-send:hover{background:#d97d05;}
   .ai-actions{display:flex;gap:8px;margin-top:10px;}
@@ -346,6 +350,16 @@ async function open_(id,keepDraft){
             <button class="btn ghost" onclick="document.getElementById('reply').value=document.getElementById('futxt').textContent;document.getElementById('reply').focus()">Edit</button>
           </div>`}
       </div>`:''}
+      ${c.emailFuSuggestion?`<div class="fu-suggest email">
+        <div class="label">📧 Follow-up EMAIL${c.emailFuSuggestion.step?` · FUE${c.emailFuSuggestion.step}`:''} → ${esc(c.email||'no email')}</div>
+        ${c.emailFuSuggestion.pending?`<div class="txt muted">✍️ drafting email…</div>`
+          :`<div class="efu-subj"><b>Subject:</b> ${esc(c.emailFuSuggestion.subject||'(none)')}</div>
+            <div class="txt efu-body">${esc(c.emailFuSuggestion.body||'').replace(/\n/g,'<br>')}</div>
+            <div class="ai-actions">
+              <button class="btn fu-send" onclick="sendEmailFu('${c.id}')">📧 Send email ✓</button>
+              <button class="btn ghost" onclick="editEmailFu('${c.id}')">Edit</button>
+            </div>`}
+      </div>`:''}
       ${sug?(()=>{
         const steps=(sug.steps&&sug.steps.length)?sug.steps:[{type:'message',text:sug.text||''}];
         const multi=steps.length>1||steps.some(s=>s.type==='flow');
@@ -385,14 +399,6 @@ async function open_(id,keepDraft){
     </div>`;
   const m=document.getElementById('msgs'); if(m)m.scrollTop=m.scrollHeight;
   window.__msgSig=sigOf(c);
-  // email-FU draft ready → pop the email box open with the AI subject+body prefilled (don't clobber edits)
-  const efs=c.emailFuSuggestion;
-  if(efs&&efs.body&&!efs.pending){
-    const eb=document.getElementById('emailbox'); if(eb&&eb.style.display==='none')toggleEmail(c.id);
-    const es=document.getElementById('email-subj'), ebd=document.getElementById('email-body');
-    if(es&&!es.value)es.value=efs.subject||''; if(ebd&&!ebd.value)ebd.value=efs.body||'';
-    const en=document.getElementById('email-note'); if(en)en.textContent='🤖 AI-drafted FU email — review & send';
-  }
   // restore the draft the human was typing before the refresh
   const r=document.getElementById('reply');
   if(r&&draft){r.value=draft; if(hadFocus){r.focus(); try{r.setSelectionRange(caret,caret);}catch(e){}}}
@@ -567,6 +573,22 @@ async function sendEmail(id){
   const j=await r.json().catch(()=>({}));
   if(j.ok){toggleEmail(id);open_(id);}
   else if(note)note.textContent='❌ '+(j.note||j.error||'send failed');
+}
+// send the AI-drafted FU email straight from the suggestion card
+async function sendEmailFu(id){
+  const c=window.__convo||{}, e=c.emailFuSuggestion||{};
+  const to=(c.email||'').trim();
+  if(!to){alert('No email on this lead — open 📧 and add one.');return;}
+  const r=await fetch('/api/send-email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,to,subject:e.subject||'',body:e.body||''})});
+  const j=await r.json().catch(()=>({}));
+  if(j.ok)open_(id); else alert('Email failed: '+(j.note||j.error||''));
+}
+// edit the draft → open the composer prefilled with subject+body
+function editEmailFu(id){
+  const c=window.__convo||{}, e=c.emailFuSuggestion||{};
+  const eb=document.getElementById('emailbox'); if(eb&&eb.style.display==='none')toggleEmail(id);
+  const es=document.getElementById('email-subj'),ebd=document.getElementById('email-body');
+  if(es)es.value=e.subject||''; if(ebd)ebd.value=e.body||'';
 }
 // approve a multi-step AI suggestion (fires automations + sends messages in order)
 async function sendSeq(id){
