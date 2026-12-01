@@ -1091,7 +1091,8 @@ app.post('/api/send-email', async (req, res) => {
   if (!EMAIL_READY) return res.json({ ok: false, blocked: true, note: 'Email not configured (GMAIL_* env missing).' });
   if (!SEND_ENABLED) return res.json({ ok: false, blocked: true, note: 'Sending is OFF (SEND_ENABLED not set). Nothing was emailed.' });
   try {
-    const wasFue = fuTags(c).includes('fue' + ((c.fuStep || 0) + 1)); // email rung active? (compute BEFORE push)
+    const rung = (c.fuStep || 0) + 1; // single-box model: a lead in fu_rung is also the email rung if rung<=FU_EMAIL_RUNGS & email not yet sent
+    const wasFue = fuTags(c).includes('fu' + rung) && rung <= FU_EMAIL_RUNGS && !c.fuEm; // email side still pending on an active rung?
     const r = await sendGmail({ to: dest, subject: (subject || '').trim(), body: (body || '').trim() });
     if (!c.email) c.email = dest; // remember it
     if (wasFue) fuAdvance(c, 'email'); // FU email sent → clear the FUE box, advance when the pair's done
