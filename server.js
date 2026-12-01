@@ -764,7 +764,7 @@ const EMAIL_FU1 = {
 Shot you a message over on Telegram and wanted to make sure it didn't get buried — didn't want you thinking I left you on read lol.
 
 You seeing my reply here? 👇
-https://telegram.me/Paul_marvin_abbot?start=w59926033
+https://telegram.me/Paul_marvin_abbot
 
 Even a quick 👍 back lets me know you got it.
 
