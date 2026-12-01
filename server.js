@@ -829,31 +829,43 @@ app.post('/manychat/inbound', async (req, res) => {
     }
   }
   enrichEmail(c).catch(() => {}); // fire-and-forget: grab saved email on first contact
-  if (text) await refreshFlowMap().catch(() => {}); // load the ManyChat flow-name → ns map (10-min cache) so automation steps resolve — suggestV2 needs this too, not just suggest()
-  // BRAIN: suggestV2 (state machine) for gated sids, else the old freeform suggest(). V2 falls back to suggest() if it errors/empties — a convo never ends up with no suggestion.
-  let s;
-  if (text) {
-    const useV2 = LIVE_V2_ALL || LIVE_V2_SIDS.has(String(c.subscriber_id));
-    if (useV2) {
-      try {
-        const v2 = await suggestV2(c);
-        if (v2 && (v2.steps || []).length) {
-          s = v2;
-          s.text = s.text || (s.steps || []).filter(x => x.type === 'message').map(x => x.text).join('\n');
-          c.needsHuman = v2.handoff ? (v2.reason || 'uncertain') : null; // hard-stopper → flag for a human, don't auto-anything
-        } else s = await suggest(c); // V2 empty → old brain
-      } catch (e) { console.error('[v2] fell back to suggest():', e.message); s = await suggest(c); }
-    } else s = await suggest(c);
-  } else s = c.suggestion; // no new text → keep existing suggestion
-  c.suggestion = s; c.tag = c.mode === 'auto' ? 'auto' : 'review'; touch(c);
+  // ⏱️ ACK MANYCHAT INSTANTLY, run the brain in the BACKGROUND. The External Request (Dynamic Block)
+  // times out at ~10s; the brain (triage + routing LLM calls) measured ~13s → every slow turn errored
+  // ("Error completing request" — 191 logged) and the inbound was lost. In APPROVE mode (the only live
+  // posture) ManyChat doesn't need the suggestion in the response — the setter reads it off the dashboard —
+  // so we reply empty NOW and fill the suggestion a few seconds later. AUTO mode (hard-locked off) stays
+  // synchronous below since it must return the text to ManyChat.
+  // BRAIN: suggestV2 (state machine) for gated sids, else old freeform suggest(). V2 falls back to suggest().
+  const runBrain = async () => {
+    let s;
+    if (text) {
+      await refreshFlowMap().catch(() => {}); // flow-name → ns map (10-min cache) so automation steps resolve
+      const useV2 = LIVE_V2_ALL || LIVE_V2_SIDS.has(String(c.subscriber_id));
+      if (useV2) {
+        try {
+          const v2 = await suggestV2(c);
+          if (v2 && (v2.steps || []).length) {
+            s = v2;
+            s.text = s.text || (s.steps || []).filter(x => x.type === 'message').map(x => x.text).join('\n');
+            c.needsHuman = v2.handoff ? (v2.reason || 'uncertain') : null; // hard-stopper → flag for a human
+          } else s = await suggest(c); // V2 empty → old brain
+        } catch (e) { console.error('[v2] fell back to suggest():', e.message); s = await suggest(c); }
+      } else s = await suggest(c);
+    } else s = c.suggestion; // no new text → keep existing suggestion
+    c.suggestion = s; c.tag = c.mode === 'auto' ? 'auto' : 'review'; touch(c);
+    return s;
+  };
 
-  if (c.mode === 'auto' && AUTO_SEND_ENABLED) {
-    // AUTO: answer ManyChat directly with a Dynamic Block v2 (telegram supported)
-    c.messages.push({ dir: 'out', text: s.text, t: Date.now() }); touch(c);
-    return res.json({ version: 'v2', content: { type: 'telegram', messages: [{ type: 'text', text: s.text }] } });
+  if (!(c.mode === 'auto' && AUTO_SEND_ENABLED)) {
+    touch(c); // persist the inbound message NOW (before the slow brain) so nothing is lost
+    res.json({ version: 'v2', content: { type: 'telegram', messages: [] } }); // ACK instantly — setter sends from dashboard
+    runBrain().catch(e => console.error('[inbound bg brain]', e.message)); // suggestion fills in a few sec later
+    return;
   }
-  // APPROVE: hold — return empty so ManyChat says nothing; setter sends from dashboard
-  return res.json({ version: 'v2', content: { type: 'telegram', messages: [] } });
+  // AUTO (hard-locked off): must await the brain to answer ManyChat with the text
+  const s = await runBrain();
+  c.messages.push({ dir: 'out', text: s.text, t: Date.now() }); touch(c);
+  return res.json({ version: 'v2', content: { type: 'telegram', messages: [{ type: 'text', text: s.text }] } });
 });
 
 // 1b) MIRROR — ManyChat automations (e.g. the /start welcome flow) POST each of their
