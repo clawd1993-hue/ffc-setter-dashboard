@@ -1012,7 +1012,7 @@ app.post('/manychat/mirror', (req, res) => {
 // (that was the old bug: sending FU1 re-read as FU1 forever). GAP[fuSent] = hours to wait before FU(fuSent+1).
 // Cadence preserved from the old cumulative thresholds [1,13,37,61,133] → inter-rung gaps below. CONFIG — tweakable.
 // FU1 @1h after our last msg · FU2 @+12h after FU1 sent · FU3 @+24h · FU4 @+24h · FU5 @+72h. Pointer resets to 0 on any lead reply.
-const FU_GAPS_H = [1, 12, 24, 24, 72];
+const FU_GAPS_H = [1, 24, 24, 24, 24]; // FU1 +1h, then 24h between every rung after
 // PAIRED FU LADDER (rebuilt 2026-12-01). Each rung N fires on BOTH channels at once → the lead shows in FU_N
 // AND FUE_N (email pair only on rungs 1-3) simultaneously; the setter blasts both. Sending a channel clears that
 // box; once both done (or DM-only on rungs 4-5) the lead goes dormant until the NEXT rung's timer, then reappears
