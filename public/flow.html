@@ -985,7 +985,6 @@ function wireInteractions(){
       if(txt) txt.addEventListener('pointerdown',ev=>{ if(txt.getAttribute('contenteditable')==='true') ev.stopPropagation(); });
     });
     el.addEventListener('pointerdown',ev=>{
-      if(!wbUnlocked()) return; // 🔒 locked → no dragging bubbles
       if(ev.target.classList.contains('port')) return; // handled below
       if(ev.target.classList.contains('rev-toggle')) return; // review toggle, not a drag
       if(ev.target.classList.contains('node-del')) return; // delete button, not a drag
@@ -1014,6 +1013,7 @@ function wireInteractions(){
 
 document.addEventListener('pointermove',ev=>{
   if(drag){
+    if(!wbUnlocked()) return; // 🔒 locked → don't actually move the bubble (a plain click still zooms via pointerup)
     const n=nodeById(drag.id); const p=toCanvas(ev.clientX,ev.clientY);
     n.x=p.x-drag.dx; n.y=p.y-drag.dy;
     drag.el.style.left=n.x+'px'; drag.el.style.top=n.y+'px';
