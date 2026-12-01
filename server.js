@@ -772,6 +772,11 @@ Even a quick 👍 back lets me know you got it.
 };
 
 async function generateFuSuggestion(c, step) {
+  // FU1 is ALWAYS just "[FirstName]?" — fixed, no AI (Michael's rule, stated repeatedly).
+  if (step === 1) {
+    const fn = c.firstName || (c.realName || '').trim().split(/\s+/)[0] || (c.name || '').trim().split(/\s+/)[0] || '';
+    c.fuSuggestion = { text: fn ? `${fn}?` : 'You there?', step, t: Date.now() }; touch(c); return;
+  }
   if (!ANTHROPIC_API_KEY) { c.fuSuggestion = { text: '(set ANTHROPIC_API_KEY)', step, t: Date.now(), stub: true }; return; }
   try {
     const Anthropic = require('@anthropic-ai/sdk');
