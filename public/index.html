@@ -110,14 +110,10 @@
   .fu-suggest .label{font-size:11px;color:#C77700;font-weight:700;text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px;}
   .fu-suggest .txt{font-size:14px;line-height:1.45;}
   .fu-suggest .txt.muted{color:var(--muted);font-style:italic;}
-  .view-toggle{display:flex;gap:4px;margin-left:12px;}
-  .vbtn{font-size:12px;padding:5px 11px;border:1px solid var(--line);background:#fff;border-radius:16px;cursor:pointer;color:var(--muted);white-space:nowrap;}
-  .vbtn.on{background:var(--blue);color:#fff;border-color:var(--blue);}
-  .compose.emailview .fu-suggest:not(.email){display:none;}
-  .compose.emailview .ai-suggest{display:none;}
-  .compose.emailview .inputrow{display:none;}
-  .compose.emailview #emailbox{display:block!important;margin:0 0 10px;}
-  .compose:not(.emailview) .fu-suggest.email{display:none;}
+  .bubble.out.email{background:#EAF2FF;color:var(--text);border:1px solid #A9C7FF;max-width:80%;}
+  .bubble.email .em-head{font-size:11px;font-weight:700;color:#1a56c4;margin-bottom:3px;}
+  .bubble.email .em-subj{font-size:13px;font-weight:600;margin-bottom:4px;}
+  .bubble.email .em-body{font-size:14px;line-height:1.4;white-space:normal;}
   .fu-suggest.email{background:#EAF2FF;border-color:#A9C7FF;}
   .fu-suggest.email .label{color:#1a56c4;}
   .fu-suggest.email .efu-subj{font-size:13px;margin-bottom:6px;color:var(--text);}
@@ -253,13 +249,12 @@
   </div>
 
 <script>
-let LIST=[], CUR=null, FILTER='', TAB='all', VIEW='dm';
+let LIST=[], CUR=null, FILTER='', TAB='all';
 const TABS=[['all','All'],['review','Needs review'],['replied','Replied'],
   ['fu1','FU1'],['fue1','FUE1'],['fu2','FU2'],['fue2','FUE2'],['fu3','FU3'],['fue3','FUE3'],['fu4','FU4'],['fu5','FU5'],['cold','🥶 Cold'],['callbooked','📞 Call Taken'],['closed','Closed']];
 const tagOf=c=>(c.tags&&c.tags[0])||c.tag||'review';
 const tagsOf=c=>c.tags||[tagOf(c)];
 function setTab(t){TAB=t;loadList();}
-function setView(v){VIEW=v;if(CUR)open_(CUR);}
 const esc=s=>(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const ago=t=>{const s=(Date.now()-t)/1000;if(s<60)return'now';if(s<3600)return Math.floor(s/60)+'m';if(s<86400)return Math.floor(s/3600)+'h';return Math.floor(s/86400)+'d';};
 
@@ -303,7 +298,6 @@ function sigOf(c){
 }
 async function open_(id,keepDraft){
   CUR=id;
-  if(!keepDraft) VIEW=(TAB||'').startsWith('fue')?'email':'dm'; // open from a FUE tab → email thread view
   // preserve whatever the human is typing across the 5s auto-refresh
   const prevEl=document.getElementById('reply');
   const draft=keepDraft&&prevEl?prevEl.value:'';
@@ -321,11 +315,7 @@ async function open_(id,keepDraft){
       <div class="avatar" style="background:${c.avatarColor};width:38px;height:38px;flex:0 0 38px;font-size:14px;">${esc(((c.realName||c.name)||'?').split(' ').map(w=>w[0]).join('').slice(0,2))}</div>
       <div>
         <div class="name">${esc(c.realName||c.name)}</div>
-        <div class="sub">${VIEW==='email'?('📧 '+esc(c.email||'no email on file')):(c.email?'✉️ '+esc(c.email):esc(c.channel))}</div>
-      </div>
-      <div class="view-toggle">
-        <button class="vbtn ${VIEW==='dm'?'on':''}" onclick="setView('dm')">💬 Chat</button>
-        <button class="vbtn ${VIEW==='email'?'on':''}" onclick="setView('email')">📧 Email</button>
+        <div class="sub">${c.email?'✉️ '+esc(c.email):esc(c.channel)}</div>
       </div>
       ${c.closed
         ?`<button class="btn reopen-lead" onclick="reopenLead('${c.id}')" title="Move back to the active inbox">↩︎ Reopen</button>`
@@ -340,7 +330,8 @@ async function open_(id,keepDraft){
         </div>
       </div>
     </div>
-    <div class="msgs" id="msgs">${(VIEW==='email'?c.messages.filter(m=>m.channel==='email'):c.messages.filter(m=>m.channel!=='email')).map(m=>{
+    <div class="msgs" id="msgs">${c.messages.map(m=>{
+        if(m.channel==='email')return `<div class="bubble out email"><div class="em-head">📧 Email sent${m.to?' → '+esc(m.to):''}</div>${m.subject?`<div class="em-subj">${esc(m.subject)}</div>`:''}<div class="em-body">${esc(m.text||'').replace(/\n/g,'<br>')}</div></div>`;
         const base=`bubble ${m.dir==='in'?'in':'out'}${m.mirror?' mirror':''}`;
         // real Telegram media (via the proxy) — served through /tg-file so the bot token stays server-side
         if(m.fileId){
@@ -353,8 +344,8 @@ async function open_(id,keepDraft){
         if(m.mediaUrl)return `<div class="${base} media"><a href="${esc(m.mediaUrl)}" target="_blank" rel="noopener"><img src="${esc(m.mediaUrl)}" alt="attachment" loading="lazy"></a>${m.text?`<div class="cap">${esc(m.text)}</div>`:''}</div>`;
         if(m.media)return `<div class="${base} medianote">${esc(m.text)}</div>`;
         return `<div class="${base}">${esc(m.text)}</div>`;
-      }).join('')||(VIEW==='email'?'<div class="empty" style="padding:30px;color:var(--muted)">📧 Fresh email thread — nothing sent yet. The FU email below starts it.</div>':'')}</div>
-    <div class="compose ${VIEW==='email'?'emailview':''}">
+      }).join('')}</div>
+    <div class="compose">
       ${c.fuSuggestion?`<div class="fu-suggest">
         <div class="label">⏰ Follow-up suggestion${c.fuSuggestion.step?` · FU${c.fuSuggestion.step}`:''}</div>
         ${c.fuSuggestion.pending?`<div class="txt muted" id="futxt">✍️ drafting follow-up…</div>`

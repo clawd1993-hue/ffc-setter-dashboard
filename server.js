@@ -1093,7 +1093,7 @@ app.post('/api/send-email', async (req, res) => {
     const r = await sendGmail({ to: dest, subject: (subject || '').trim(), body: (body || '').trim() });
     if (!c.email) c.email = dest; // remember it
     if (wasFue) fuAdvance(c, 'email'); // FU email sent → clear the FUE box, advance when the pair's done
-    c.messages.push({ dir: 'out', channel: 'email', text: `📧 Email → ${dest}\nSubj: ${subject || '(no subject)'}\n\n${body || ''}`, t: Date.now() });
+    c.messages.push({ dir: 'out', channel: 'email', to: dest, subject: (subject || '').trim(), text: (body || '').trim(), t: Date.now() });
     touch(c);
     res.json({ ok: true, gmail: { id: r.id } });
   } catch (e) { res.status(500).json({ error: e.message }); }
