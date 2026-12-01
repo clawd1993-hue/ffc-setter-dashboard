@@ -1081,8 +1081,8 @@ app.post('/api/sim-run', async (req, res) => {
   if (simRunBusy) return res.status(409).json({ error: 'a sim run is already in progress', status: simRunStatus });
   const n = Math.min(Math.max(parseInt((req.body && req.body.n) || '6', 10), 1), 30);
   const append = !!(req.body && req.body.append);
-  // SPRINT version label (bump each major sprint to track progress). v3 = 2026-11-30 (all 21 bucket fixes + triage/read-first + hard-stopper guardrail). 'v1' = old stub brain.
-  const version = (req.body && (req.body.version || req.body.brain)) === 'v1' ? 'v1' : (req.body && req.body.version) || 'v3';
+  // SPRINT version label (bump each major sprint to track progress). v3 = 2026-11-30 (21 bucket fixes + triage/read-first + hard-stopper). v4 = 2026-12-01 (burst awareness + ack auto-continue + soft-yes routing). 'v1' = old stub brain.
+  const version = (req.body && (req.body.version || req.body.brain)) === 'v1' ? 'v1' : (req.body && req.body.version) || 'v4';
   simRunBusy = true; simRunStatus = { running: true, done: 0, total: n, startedAt: Date.now() };
   res.json({ ok: true, started: n, note: 'generating in background — watch /sim-review.html' });
   (async () => {
