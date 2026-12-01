@@ -528,7 +528,7 @@ Output ONLY compact JSON: {"read":"<few words: what they actually answered>","ch
   // CHAIN continue-arrows (no-wait): fire straight into the next message(s) in the SAME turn, no pause for a reply
   let chainFrom = target, hops = 0;
   while (hops++ < 5) {
-    const ce = (outg[chainFrom.id] || []).find(e => _isCont(e));
+    const ce = (outg[chainFrom.id] || []).find(e => _isCont(e)) || _autoContEdge(chainFrom, outg[chainFrom.id] || []);
     if (!ce) break;
     const nxt = byId[ce.to]; if (!nxt || c.sent.has(nxt.id)) break;
     const ns = nxt.steps || (nxt.text ? [{ t: 'msg', text: nxt.text }] : []);
@@ -543,6 +543,17 @@ Output ONLY compact JSON: {"read":"<few words: what they actually answered>","ch
 }
 // a "continue" arrow = fire straight into the next message without waiting for a reply (marked cont=true or label >> / ⚡)
 function _isCont(e) { return !!(e && (e.cont || /(^|\s)(>>|⚡|continue)\b/i.test(e.label || ''))); }
+// IMPLICIT continue: a node with exactly ONE unconditional out-edge whose own message is NOT a question is an ack/reflection
+// ("Nice, so you already think like an owner." → gate). No branch = nothing to wait for → flow straight on, same turn.
+// Questions (end in "?" after trailing emoji/space) still pause for the reply; conditional edges (a labelled branch) are untouched.
+function _autoContEdge(node, outEdges) {
+  if (!node || !Array.isArray(outEdges) || outEdges.length !== 1) return null;
+  const e = outEdges[0];
+  if ((e.label || '').trim()) return null; // labelled = a routing branch, not a continue
+  const stripped = (_msgText(node) || '').replace(/[\s\u{1F300}-\u{1FAFF}☀-➿⬀-⯿]+$/u, '').trim();
+  if (stripped.endsWith('?')) return null; // it's a question → wait for the reply
+  return e;
+}
 // recognised SCRIPT openers — a swap ONLY ever replaces one of these (so the body can never be touched). Matches the leading ack phrase up to the first . , or !.
 const OPENER_RE = /^((?:got it|gotcha|nice|love that|ah|i hear you|fair enough|fair|perfect|cool|sure|okay|ok|great|sweet|yeah|awesome|amazing|right|word|totally|for sure|haha)\b[^.?!,]*?(?:[.!,]|\s*[\u{1F300}-\u{1FAFF}☀-➿⬀-⯿]))\s*/iu; // terminates at sentence punct OR an emoji so it can't swallow the next clause ("Perfect 🙌 Here's the link")
 
