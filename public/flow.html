@@ -135,6 +135,7 @@
     <button class="btn" onclick="exportTree()" title="Export the resolved tree for the simulator">⬇ Export tree</button>
     <button class="btn" onclick="addButton()">+ Add button</button>
     <button class="btn primary" onclick="addNode()">+ Add bubble</button>
+    <button class="btn" id="lockBtn" onclick="toggleLock()" title="Lock/unlock editing (password protected)">🔒 Locked</button>
   </div>
 
   <div id="rules" class="collapsed">
@@ -189,6 +190,7 @@ function renderRules(){
   ).join('');
 }
 function addRule(){
+  if(!lockGuard()) return;
   const t=document.getElementById('rinput'); const v=(t.value||'').trim();
   if(!v) return;
   hardRules.push(v); t.value='';
@@ -206,6 +208,7 @@ function toggleRules(){
 // ✏️ inline edit a single text block's script copy (persists + shared)
 function startEdit(id,si,txt){
   if(!txt) return;
+  if(!lockGuard()) return;
   if(editing && editing!==txt) editing.blur();
   const n=nodeById(id); const st=ensureSteps(n);
   editing=txt;
@@ -235,6 +238,23 @@ function commitEdit(id,si,txt){
   }
   renderNodes(); drawWires(); try{ wireInteractions(); }catch(e){}
 }
+
+// ===== EDIT LOCK — whiteboard is view-only until unlocked with the edit password (server also enforces it on every save) =====
+let EDIT_PW = sessionStorage.getItem('wbEditPw')||'';
+function wbUnlocked(){ return !!EDIT_PW; }
+function toggleLock(){
+  if(wbUnlocked()){ EDIT_PW=''; sessionStorage.removeItem('wbEditPw'); syncLockUI(); setSaveStatus('🔒 Locked','saved'); return; }
+  const pw=prompt('Enter the whiteboard EDIT password to unlock editing:','');
+  if(pw===null) return;
+  EDIT_PW=(pw||'').trim(); sessionStorage.setItem('wbEditPw',EDIT_PW); syncLockUI();
+  setSaveStatus('Checking…','saving'); savePositions(); // validates against the server; a wrong pw 403s and re-locks
+}
+function syncLockUI(){
+  const b=document.getElementById('lockBtn');
+  if(b){ b.textContent=wbUnlocked()?'🔓 Editing':'🔒 Locked'; b.classList.toggle('primary',wbUnlocked()); }
+  document.body.classList.toggle('wb-locked',!wbUnlocked());
+}
+function lockGuard(){ if(!wbUnlocked()){ setSaveStatus('🔒 Locked — click Unlock to edit','err'); return false; } return true; }
 
 document.addEventListener('DOMContentLoaded',()=>{
   try{ if(localStorage.getItem('rulesCollapsed')==='0'){ const b=document.getElementById('rules'); b.classList.remove('collapsed'); document.getElementById('rchev').textContent='▾'; } }catch(e){}
@@ -672,14 +692,17 @@ function flushSave(){
   lastSnapshot=json;
   try{ localStorage.setItem('flowPos', json); }catch(e){}
   if(json===lastSavedJson){ setSaveStatus('✓ Saved '+hhmm(),'saved'); return; } // nothing new
+  if(!wbUnlocked()){ setSaveStatus('🔒 Locked — unlock to save','err'); return; } // edit-locked → never attempt a save
   const seq=++saveSeq;
   setSaveStatus('Saving…','saving');
-  fetch('/api/flow-layout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({layout})})
-    .then(r=>{ if(!r.ok) throw new Error('http '+r.status);
+  fetch('/api/flow-layout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({layout,editpw:EDIT_PW})})
+    .then(r=>{ if(r.status===403){ EDIT_PW=''; sessionStorage.removeItem('wbEditPw'); syncLockUI(); setSaveStatus('🔒 Wrong password — still locked','err'); return; }
+      if(!r.ok) throw new Error('http '+r.status);
       if(seq===saveSeq){ lastSavedJson=json; setSaveStatus('✓ Saved '+hhmm(),'saved'); } }) // only latest wins
     .catch(()=>{ setSaveStatus('⚠️ Unsaved — retrying…','err'); clearTimeout(saveTimer); saveTimer=setTimeout(flushSave,2500); }); // keep retrying until it lands
 }
 function savePositions(){ // called after every change → debounce, with instant "Saving…" feedback
+  if(!wbUnlocked()){ setSaveStatus('🔒 Locked — unlock to edit','err'); return; }
   setSaveStatus('Saving…','saving');
   clearTimeout(saveTimer); saveTimer=setTimeout(flushSave,500);
 }
@@ -692,18 +715,21 @@ function exportTree(){
     rules:hardRules.slice(),
     exportedAt:Date.now()
   };
+  if(!lockGuard()) return;
   setSaveStatus('Exporting…','saving');
-  fetch('/api/sim-tree',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tree})})
-    .then(r=>{ if(!r.ok) throw 0; setSaveStatus('✓ Tree exported '+hhmm(),'saved'); })
+  fetch('/api/sim-tree',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tree,editpw:EDIT_PW})})
+    .then(r=>{ if(r.status===403){ EDIT_PW=''; sessionStorage.removeItem('wbEditPw'); syncLockUI(); setSaveStatus('🔒 Wrong password — still locked','err'); return; }
+      if(!r.ok) throw 0; setSaveStatus('✓ Tree exported '+hhmm(),'saved'); })
     .catch(()=>setSaveStatus('⚠️ Export failed','err'));
 }
 function undo(){
   if(!undoStack.length) return;
+  if(!lockGuard()) return;
   const prev=undoStack.pop(); persistUndo();
   lastSnapshot=null; // don't re-capture the reverted state as a new change on reload
   try{ localStorage.setItem('flowPos', prev); }catch(e){}
   // push the reverted state to the shared backend, then rebuild cleanly via reload
-  fetch('/api/flow-layout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({layout:JSON.parse(prev)})}).finally(()=>location.reload());
+  fetch('/api/flow-layout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({layout:JSON.parse(prev),editpw:EDIT_PW})}).finally(()=>location.reload());
 }
 function applyLayout(layout){
   if(!layout) return;
@@ -733,10 +759,11 @@ function applyLayout(layout){
 }
 function applySavedPositions(){ applyLayout(SAVED_LAYOUT); }
 function resetLayout(){
+  if(!lockGuard()) return;
   if(confirm('Reset all bubbles back to the default layout for EVERYONE? (clears the shared saved layout)')){
     localStorage.removeItem('flowPos');
     const L=currentLayout(); L.pos={}; L.mids={}; // clear only positions/arcs, keep content
-    fetch('/api/flow-layout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({layout:L})}).finally(()=>location.reload());
+    fetch('/api/flow-layout',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({layout:L,editpw:EDIT_PW})}).finally(()=>location.reload());
   }
 }
 
@@ -882,6 +909,7 @@ function focusNode(id){
 }
 // pop-up asked whenever a NEW arrow is created → label it (button text / Yes / No / blank)
 function duplicateNode(id){
+  if(!lockGuard()) return;
   const n=nodeById(id); if(!n) return;
   const newId=uniqueId(id+'_c');
   const copy={id:newId, x:(n.x||0)+40, y:(n.y||0)+40, kind:n.kind, title:n.title, text:n.text, _added:true};
@@ -891,6 +919,7 @@ function duplicateNode(id){
   savePositions();
 }
 function deleteNode(id){
+  if(!lockGuard()) return;
   const n=nodeById(id); if(!n) return;
   const label=(n.title||n.text||id);
   if(!confirm('Delete this block?\n\n“'+label+'”\n\nAny arrows to/from it are removed too.')) return;
@@ -906,6 +935,7 @@ function askArrowLabel(){
   return v===null ? '' : v.trim();
 }
 function editEdge(i){
+  if(!lockGuard()) return;
   const e=edges[i]; if(!e)return;
   const v=prompt('Branch label (e.g. Yes / No / Green).\nType "x" to delete this arrow.', e.label||'');
   if(v===null)return;
@@ -1044,6 +1074,7 @@ function toCanvas(cx,cy){
 }
 
 function addNode(){
+  if(!lockGuard()) return;
   const id=uniqueId('n');
   const board=document.getElementById('board');
   const x=(board.scrollLeft+500)/zoom, y=(board.scrollTop+160)/zoom;
@@ -1052,6 +1083,7 @@ function addNode(){
   savePositions();
 }
 function addButton(){
+  if(!lockGuard()) return;
   const label=prompt('Button / junction label (e.g. "Their answer?", "Yes to a spot?"):','');
   if(label===null) return;
   const id=uniqueId('rt');
@@ -1080,6 +1112,7 @@ function boot(){
   lastSavedJson=lastSnapshot; // loaded state == what's in the backend
   setSaveStatus('✓ Saved','saved');
   updateUndoBtn();
+  syncLockUI(); // start locked (view-only) unless this session already unlocked
 }
 document.addEventListener('keydown',ev=>{
   if((ev.metaKey||ev.ctrlKey) && (ev.key==='z'||ev.key==='Z') && !ev.shiftKey && !editing){ ev.preventDefault(); undo(); }

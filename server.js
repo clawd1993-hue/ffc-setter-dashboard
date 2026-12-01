@@ -34,6 +34,9 @@ const AUTO_SEND_ENABLED = AUTONOMOUS_ALLOWED && (process.env.AUTO_SEND_ENABLED |
 const _v2sids = (process.env.LIVE_V2_SIDS || '1286533555').split(',').map(s => s.trim()).filter(Boolean);
 const LIVE_V2_ALL = _v2sids.includes('*');
 const LIVE_V2_SIDS = new Set(_v2sids);
+// WHITEBOARD_EDIT_PW: separate from the dashboard gate (353535). Setters can VIEW the whiteboard but can't SAVE/EXPORT
+// any change without this edit password — so no one accidentally breaks the live script. Saves (POST) are gated server-side.
+const WHITEBOARD_EDIT_PW = process.env.WHITEBOARD_EDIT_PW || '3535';
 const MANYCHAT_TOKEN = process.env.MANYCHAT_TOKEN || '';        // Pro plan, Settings -> API
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || '';  // reuse ours
 const MC_BASE = 'https://api.manychat.com';
@@ -975,6 +978,7 @@ app.get('/api/flow-layout', async (_req, res) => {
   res.json({ layout: flowLayoutMem || null });
 });
 app.post('/api/flow-layout', async (req, res) => {
+  if ((req.body && req.body.editpw) !== WHITEBOARD_EDIT_PW) return res.status(403).json({ error: 'locked', note: 'whiteboard is edit-locked — unlock with the edit password to save' });
   const layout = req.body && req.body.layout;
   if (!layout || typeof layout !== 'object') return res.status(400).json({ error: 'no layout' });
   flowLayoutMem = layout;
@@ -1017,7 +1021,7 @@ app.post('/api/sims', async (req, res) => { const sims = req.body && req.body.si
 const SIM_TREE_ID = '__sim_tree__';
 let simTreeMem = null;
 app.get('/api/sim-tree', async (_req, res) => { res.set('Cache-Control', 'no-store'); res.json({ tree: await getSpecial(SIM_TREE_ID, simTreeMem) || null }); });
-app.post('/api/sim-tree', async (req, res) => { const tree = req.body && req.body.tree; if (!tree || typeof tree !== 'object') return res.status(400).json({ error: 'no tree' }); simTreeMem = tree; res.json(await putSpecial(SIM_TREE_ID, '(sim tree)', tree)); });
+app.post('/api/sim-tree', async (req, res) => { if ((req.body && req.body.editpw) !== WHITEBOARD_EDIT_PW) return res.status(403).json({ error: 'locked', note: 'whiteboard is edit-locked' }); const tree = req.body && req.body.tree; if (!tree || typeof tree !== 'object') return res.status(400).json({ error: 'no tree' }); simTreeMem = tree; res.json(await putSpecial(SIM_TREE_ID, '(sim tree)', tree)); });
 
 // ===== FAQ DATABASE (swappable) — one Supabase row, replace the whole thing with one POST (no code change, no redeploy) =====
 const FAQS_ID = '__faqs__';
