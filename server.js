@@ -853,7 +853,7 @@ app.post('/manychat/inbound', async (req, res) => {
       return res.json({ version: 'v2', content: { type: 'telegram', messages: [] } });
     }
     c.messages.push({ dir: 'in', text, t: Date.now() });
-    c.fuSent = 0; delete c.fuSuggestion; // lead re-engaged → reset the FU ladder (next quiet-spell starts fresh at FU1)
+    c.fuStep = 0; c.fuDm = false; c.fuEm = false; delete c.fuAnchorT; delete c.fuSuggestion; delete c.emailFuSuggestion; // lead re-engaged → reset the paired FU ladder (re-anchors when the setter next replies)
     // BRIDGE: match this text to a recent proxy text to link tgId <-> this convo
     if (!c.tgId) {
       const n = norm(text);
@@ -957,28 +957,44 @@ app.post('/manychat/mirror', (req, res) => {
 // Cadence preserved from the old cumulative thresholds [1,13,37,61,133] → inter-rung gaps below. CONFIG — tweakable.
 // FU1 @1h after our last msg · FU2 @+12h after FU1 sent · FU3 @+24h · FU4 @+24h · FU5 @+72h. Pointer resets to 0 on any lead reply.
 const FU_GAPS_H = [1, 12, 24, 24, 72];
-function statusOf(c) {
+// PAIRED FU LADDER (rebuilt 2026-12-01). Each rung N fires on BOTH channels at once → the lead shows in FU_N
+// AND FUE_N (email pair only on rungs 1-3) simultaneously; the setter blasts both. Sending a channel clears that
+// box; once both done (or DM-only on rungs 4-5) the lead goes dormant until the NEXT rung's timer, then reappears
+// one rung up. Clock = c.fuAnchorT (start of the current rung's wait) — a PARTIAL send does NOT reset it, so the
+// still-pending channel stays visible. c.fuStep = rungs fully completed (0-5); c.fuDm/c.fuEm = this rung's done-flags.
+const FU_EMAIL_RUNGS = 3; // rungs 1..3 are DM+email paired; 4,5 are DM-only break-ups
+function fuTags(c) {
   const last = c.messages && c.messages.at(-1);
-  if (!last) return 'review';
-  // Only a REAL setter reply (outbound, NOT a bot/automation mirror) counts as "we replied".
-  // A fired automation / welcome mirror does NOT — a setter still needs to pick the lead up.
-  if (last.dir === 'out' && !last.mirror) {         // a human setter spoke last
-    const sent = c.fuSent || 0;
-    if (sent >= 5) return 'cold';                   // FU5 (break-up) sent → move to COLD immediately (reopens to review if they ever reply)
-    const dueAfterH = FU_GAPS_H[sent];              // wait this long since our last msg before the next rung is due
-    const quietH = (Date.now() - last.t) / 3600000;
-    return quietH >= dueAfterH ? ('fu' + (sent + 1)) : 'replied'; // next rung due in order, else waiting
+  if (!last) return ['review'];
+  if (last.dir === 'in' || last.mirror) { // lead (or a bot-automation mirror) spoke last → a human must act
+    if (c.manualRepliedAt && last.t <= c.manualRepliedAt) return ['replied'];
+    return ['review'];
   }
-  // last was the lead (inbound) OR only a bot automation (mirror) → a setter needs to act = review.
-  // Exception: a setter manually marked replied AFTER the last inbound (auto-reverts on next inbound).
-  // manual "mark replied" (for leads handled natively in ManyChat): holds Replied until a NEW
-  // message lands after the mark (lead reply OR bot mirror), which auto-reverts it to review.
-  if (c.manualRepliedAt && last.t <= c.manualRepliedAt) return 'replied';
-  return 'review';
+  const step = c.fuStep || 0;             // a REAL setter spoke last → FU flow
+  if (step >= 5) return ['cold'];         // FU5 break-up done → Cold (reopens to review if they ever reply)
+  const anchor = c.fuAnchorT || last.t;   // clock start for this rung (fallback: last setter msg)
+  if ((Date.now() - anchor) / 3600000 < FU_GAPS_H[step]) return ['replied']; // dormant until this rung is due
+  const n = step + 1, tags = [];          // rung n is ACTIVE — show in the boxes not yet cleared this rung
+  if (!c.fuDm) tags.push('fu' + n);
+  if (n <= FU_EMAIL_RUNGS && !c.fuEm) tags.push('fue' + n);
+  return tags.length ? tags : ['replied'];
+}
+const statusOf = (c) => fuTags(c)[0]; // primary single status (back-compat for existing callers)
+// advance the ladder when the setter actually SENDS on a due rung. channel = 'dm' | 'email'.
+function fuAdvance(c, channel) {
+  const step = c.fuStep || 0; if (step >= 5) return;
+  const anchor = c.fuAnchorT || ((c.messages.at(-1) || {}).t) || Date.now();
+  if ((Date.now() - anchor) / 3600000 < FU_GAPS_H[step]) return; // rung not due → not an FU send, leave the ladder
+  const n = step + 1;
+  if (channel === 'dm') c.fuDm = true; else c.fuEm = true;
+  if (c.fuDm && (c.fuEm || n > FU_EMAIL_RUNGS)) {               // rung fully handled → dormant, start next rung's clock
+    c.fuStep = step + 1; c.fuDm = false; c.fuEm = false; c.fuAnchorT = Date.now();
+    delete c.fuSuggestion; delete c.emailFuSuggestion;
+  }
 }
 app.get('/api/conversations', (_req, res) =>
   // display name = real GHL checkout name whenever we have it; TG name / "Lead 1234" is only a fallback
-  res.json(db.conversations.map(c => ({ id: c.id, name: c.realName || c.name, handle: c.handle, channel: c.channel, avatarColor: c.avatarColor, mode: c.mode, tag: statusOf(c), closed: !!c.closed, callBooked: !!c.callBooked, updated: c.updated, preview: (c.messages.at(-1) || {}).text || '' }))));
+  res.json(db.conversations.map(c => { const tags = fuTags(c); return { id: c.id, name: c.realName || c.name, handle: c.handle, channel: c.channel, avatarColor: c.avatarColor, mode: c.mode, tag: tags[0], tags, closed: !!c.closed, callBooked: !!c.callBooked, updated: c.updated, preview: (c.messages.at(-1) || {}).text || '' }; })));
 
 app.get('/api/conversation/:id', async (req, res) => {
   const c = convo(req.params.id); if (!c) return res.status(404).json({ error: 'not found' });
@@ -1009,16 +1025,26 @@ app.post('/api/send', async (req, res) => {
   const { id, text } = req.body; const c = convo(id); if (!c) return res.status(404).json({ error: 'not found' });
   const out = (text || (c.suggestion && c.suggestion.text) || '').trim(); if (!out) return res.status(400).json({ error: 'empty' });
   if (!SEND_ENABLED) { return res.json({ ok: false, blocked: true, note: 'Sending is OFF (SEND_ENABLED not set). Nothing was sent to the lead.' }); }
-  const fuDue = (/^fu([1-5])$/.exec(statusOf(c)) || [])[1]; // was this lead FU-due? (compute BEFORE pushing the outbound)
+  const wasFuDm = fuTags(c).includes('fu' + ((c.fuStep || 0) + 1)); // is the DM rung active right now? (compute BEFORE send)
   const r = await sendText(c.subscriber_id, out);
-  if (fuDue) { c.fuSent = parseInt(fuDue, 10); delete c.fuSuggestion; } // this send worked the due rung → advance the pointer in order (next rung paces off this send)
-  c.messages.push({ dir: 'out', text: out, t: Date.now() }); c.suggestion = null; c.tag = 'replied'; touch(c);
+  if (wasFuDm) fuAdvance(c, 'dm');                                   // FU DM sent → clear the FU box, advance when the pair's done
+  else { c.fuAnchorT = Date.now(); c.fuDm = false; c.fuEm = false; } // normal reply → restart this rung's clock
+  c.messages.push({ dir: 'out', text: out, t: Date.now() }); c.suggestion = null; touch(c);
   res.json({ ok: true, manychat: r });
 });
 
 // 3a) EMAIL — setter sends a 1:1 email from support@ to the lead (human-approved; same SEND_ENABLED gate as DMs).
 // Logged into the convo as an outbound '📧' message so the thread shows the full cross-channel history.
 app.get('/api/email-status', (_req, res) => res.json({ ready: EMAIL_READY, from: GMAIL_SEND_AS, fromName: GMAIL_FROM_NAME }));
+// DEBUG (keyed): force a convo into a given FU rung to test the paired ladder live. body {id, step, agoH}
+app.post('/api/debug/fu', (req, res) => {
+  if (req.query.key !== 'clawd26') return res.status(403).json({ error: 'nope' });
+  const { id, step = 0, agoH = 99 } = req.body || {};
+  const c = convo(id); if (!c) return res.status(404).json({ error: 'not found' });
+  if (!c.messages.length || c.messages.at(-1).dir !== 'out' || c.messages.at(-1).mirror) c.messages.push({ dir: 'out', text: '(fu-test anchor)', t: Date.now() });
+  c.fuStep = step; c.fuDm = false; c.fuEm = false; c.fuAnchorT = Date.now() - agoH * 3600000; delete c.fuSuggestion; delete c.emailFuSuggestion; touch(c);
+  res.json({ ok: true, tags: fuTags(c), fuStep: c.fuStep });
+});
 app.post('/api/send-email', async (req, res) => {
   const { id, to, subject, body } = req.body || {};
   const c = convo(id); if (!c) return res.status(404).json({ error: 'not found' });
@@ -1028,10 +1054,12 @@ app.post('/api/send-email', async (req, res) => {
   if (!EMAIL_READY) return res.json({ ok: false, blocked: true, note: 'Email not configured (GMAIL_* env missing).' });
   if (!SEND_ENABLED) return res.json({ ok: false, blocked: true, note: 'Sending is OFF (SEND_ENABLED not set). Nothing was emailed.' });
   try {
+    const wasFue = fuTags(c).includes('fue' + ((c.fuStep || 0) + 1)); // email rung active? (compute BEFORE push)
     const r = await sendGmail({ to: dest, subject: (subject || '').trim(), body: (body || '').trim() });
     if (!c.email) c.email = dest; // remember it
+    if (wasFue) fuAdvance(c, 'email'); // FU email sent → clear the FUE box, advance when the pair's done
     c.messages.push({ dir: 'out', channel: 'email', text: `📧 Email → ${dest}\nSubj: ${subject || '(no subject)'}\n\n${body || ''}`, t: Date.now() });
-    c.emailFu = (c.emailFu || 0) + 1; delete c.emailFuSuggestion; touch(c);
+    touch(c);
     res.json({ ok: true, gmail: { id: r.id } });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
