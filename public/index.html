@@ -385,6 +385,14 @@ async function open_(id,keepDraft){
     </div>`;
   const m=document.getElementById('msgs'); if(m)m.scrollTop=m.scrollHeight;
   window.__msgSig=sigOf(c);
+  // email-FU draft ready → pop the email box open with the AI subject+body prefilled (don't clobber edits)
+  const efs=c.emailFuSuggestion;
+  if(efs&&efs.body&&!efs.pending){
+    const eb=document.getElementById('emailbox'); if(eb&&eb.style.display==='none')toggleEmail(c.id);
+    const es=document.getElementById('email-subj'), ebd=document.getElementById('email-body');
+    if(es&&!es.value)es.value=efs.subject||''; if(ebd&&!ebd.value)ebd.value=efs.body||'';
+    const en=document.getElementById('email-note'); if(en)en.textContent='🤖 AI-drafted FU email — review & send';
+  }
   // restore the draft the human was typing before the refresh
   const r=document.getElementById('reply');
   if(r&&draft){r.value=draft; if(hadFocus){r.focus(); try{r.setSelectionRange(caret,caret);}catch(e){}}}

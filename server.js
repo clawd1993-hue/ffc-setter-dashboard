@@ -795,6 +795,34 @@ ${scriptText}`,
   }
   touch(c);
 }
+// AI-draft a 1:1 FU EMAIL (subject + body) for a lead in an email rung (fue1-3) — mirrors generateFuSuggestion.
+async function generateEmailFuSuggestion(c, step) {
+  if (!ANTHROPIC_API_KEY) { c.emailFuSuggestion = { subject: '', body: '(set ANTHROPIC_API_KEY)', step, t: Date.now(), stub: true }; return; }
+  try {
+    const Anthropic = require('@anthropic-ai/sdk');
+    const client = new Anthropic({ apiKey: ANTHROPIC_API_KEY });
+    const transcript = transcriptOf(c);
+    const firstName = c.firstName || (c.realName || '').trim().split(/\s+/)[0] || (c.name || '').trim().split(/\s+/)[0] || '';
+    const tone = step === 1 ? 'warm, soft nudge — just re-open the door' : step === 2 ? 'lead with the value, then offer the quick call' : 'remove the friction — ask straight what is holding them back';
+    const msg = await client.messages.create({
+      model: 'claude-sonnet-5', max_tokens: 320,
+      system: `You are Paul from the Faceless Funnel Challenge (FFC), writing a 1:1 FOLLOW-UP EMAIL to a lead who went quiet on DMs. This is email follow-up #${step} — tone = ${tone}.
+RULES:
+- Short, personal, human — reads like a real person typed it, NOT marketing. 2-5 short lines.
+- Reference what you actually know about them from the transcript (their goal/situation) naturally.
+- Goal: re-engage → get them on a quick call with our Head Coach. Never pushy, never desperate.
+- Plain text only (no markdown, no links, no images). Sign off as "Paul".
+- Output ONLY compact JSON: {"subject":"<short, lowercase-ish, under 6 words>","body":"<the email text>"}`,
+      messages: [{ role: 'user', content: `Lead first name: ${firstName || '(unknown)'} — use naturally, drop if unknown (never leave a literal [name]).\n\nTranscript:\n${transcript}\n\nWrite FU email #${step}. JSON only.` }],
+    });
+    const txt = (msg.content.find(b => b.type === 'text') || {}).text || '';
+    let p = null; try { const i = txt.indexOf('{'), j = txt.lastIndexOf('}'); p = JSON.parse(txt.slice(i, j + 1)); } catch (e) {}
+    c.emailFuSuggestion = (p && p.body) ? { subject: (p.subject || '').trim(), body: (p.body || '').trim(), step, t: Date.now() } : { subject: '', body: txt.trim(), step, t: Date.now() };
+  } catch (e) {
+    c.emailFuSuggestion = { subject: '', body: `(email FU brain error: ${e.message})`, step, t: Date.now(), stub: true };
+  }
+  touch(c);
+}
 
 // ---------- server ----------
 const app = express();
@@ -1004,19 +1032,26 @@ app.get('/api/conversation/:id', async (req, res) => {
   if (c.realName && /^Lead \d{4}$/.test(c.name || '')) { c.name = c.realName; touch(c); }
   // Follow-Up suggestion: if this lead is overdue (fu1..fu5) and we spoke last, draft the next
   // nudge (once per step). Non-blocking — the thread auto-refreshes to pick it up in a few sec.
-  const st = statusOf(c);
-  if (req.query.refu) delete c.fuSuggestion; // ?refu=1 forces a fresh FU draft (e.g. after a prompt change)
-  if (/^fu[1-5]$/.test(st)) {
-    const step = parseInt(st.slice(2), 10);
-    if (!c.fuSuggestion || c.fuSuggestion.step !== step) {
-      if (!c.fuSuggestion || !c.fuSuggestion.pending) {
-        c.fuSuggestion = { text: '', step, pending: true, t: Date.now() };
-        generateFuSuggestion(c, step).catch(() => {}); // fire-and-forget
-      }
+  const tags = fuTags(c);
+  if (req.query.refu) { delete c.fuSuggestion; delete c.emailFuSuggestion; } // ?refu=1 forces fresh drafts
+  // DM FU draft — if a DM rung (fu1-5) is active
+  const dmM = tags.map(t => /^fu([1-5])$/.exec(t)).find(Boolean);
+  if (dmM) {
+    const step = parseInt(dmM[1], 10);
+    if ((!c.fuSuggestion || c.fuSuggestion.step !== step) && (!c.fuSuggestion || !c.fuSuggestion.pending)) {
+      c.fuSuggestion = { text: '', step, pending: true, t: Date.now() };
+      generateFuSuggestion(c, step).catch(() => {}); // fire-and-forget
     }
-  } else if (c.fuSuggestion) {
-    delete c.fuSuggestion; // no longer overdue (lead replied etc.) — clear stale draft
-  }
+  } else if (c.fuSuggestion) delete c.fuSuggestion;
+  // EMAIL FU draft — if an email rung (fue1-3) is active
+  const emM = tags.map(t => /^fue([1-3])$/.exec(t)).find(Boolean);
+  if (emM) {
+    const step = parseInt(emM[1], 10);
+    if ((!c.emailFuSuggestion || c.emailFuSuggestion.step !== step) && (!c.emailFuSuggestion || !c.emailFuSuggestion.pending)) {
+      c.emailFuSuggestion = { subject: '', body: '', step, pending: true, t: Date.now() };
+      generateEmailFuSuggestion(c, step).catch(() => {}); // fire-and-forget
+    }
+  } else if (c.emailFuSuggestion) delete c.emailFuSuggestion;
   res.json(c);
 });
 
