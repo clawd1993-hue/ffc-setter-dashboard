@@ -882,7 +882,7 @@ function statusOf(c) {
   // A fired automation / welcome mirror does NOT — a setter still needs to pick the lead up.
   if (last.dir === 'out' && !last.mirror) {         // a human setter spoke last
     const sent = c.fuSent || 0;
-    if (sent >= 5) return 'replied';                // ladder exhausted → dormant (break-up already sent)
+    if (sent >= 5) return 'cold';                   // FU5 (break-up) sent → move to COLD immediately (reopens to review if they ever reply)
     const dueAfterH = FU_GAPS_H[sent];              // wait this long since our last msg before the next rung is due
     const quietH = (Date.now() - last.t) / 3600000;
     return quietH >= dueAfterH ? ('fu' + (sent + 1)) : 'replied'; // next rung due in order, else waiting

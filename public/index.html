@@ -51,6 +51,9 @@
   .tag.hot{background:#FDECEA;color:#D93025;}
   .tag.review{background:#FEF3D9;color:#B8860B;}
   .tag.replied{background:#E7F3FF;color:#0084FF;}
+  .tag.cold{background:#EBF2F7;color:#5B7A91;}
+  .tab.coldtab{color:#5B7A91;}
+  .tab.coldtab.on{background:#5B7A91;color:#fff;}
   .thread{flex:1;display:flex;flex-direction:column;background:#fff;}
   .thread-head{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;min-height:66px;}
   .thread-head .name{font-weight:700;font-size:16px;}
@@ -229,7 +232,7 @@
 <script>
 let LIST=[], CUR=null, FILTER='', TAB='all';
 const TABS=[['all','All'],['review','Needs review'],['replied','Replied'],
-  ['fu1','FU1'],['fu2','FU2'],['fu3','FU3'],['fue1','FUE1'],['fu4','FU4'],['fue2','FUE2'],['fu5','FU5'],['fue3','FUE3'],['callbooked','📞 Call Taken'],['closed','Closed']];
+  ['fu1','FU1'],['fu2','FU2'],['fu3','FU3'],['fue1','FUE1'],['fu4','FU4'],['fue2','FUE2'],['fu5','FU5'],['fue3','FUE3'],['cold','🥶 Cold'],['callbooked','📞 Call Taken'],['closed','Closed']];
 const tagOf=c=>c.tag||'review';
 function setTab(t){TAB=t;loadList();}
 const esc=s=>(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -238,26 +241,27 @@ const ago=t=>{const s=(Date.now()-t)/1000;if(s<60)return'now';if(s<3600)return M
 async function loadList(){
   LIST=await (await fetch('/api/conversations')).json();
   LIST.sort((a,b)=>b.updated-a.updated);
-  const active=LIST.filter(c=>!c.closed&&!c.callBooked);
+  const active=LIST.filter(c=>!c.closed&&!c.callBooked&&tagOf(c)!=='cold');
   document.getElementById('count').textContent=active.length;
   const q=FILTER.toLowerCase();
-  // render filter tabs with live counts (closed + call-booked leads pulled out of the active tabs)
+  // render filter tabs with live counts (closed + call-booked + cold leads pulled out of the active tabs)
   const counts={}; active.forEach(c=>{const t=tagOf(c);counts[t]=(counts[t]||0)+1;});
   counts.closed=LIST.filter(c=>c.closed).length;
   counts.callbooked=LIST.filter(c=>c.callBooked&&!c.closed).length;
+  counts.cold=LIST.filter(c=>tagOf(c)==='cold'&&!c.closed&&!c.callBooked).length;
   document.getElementById('tabs').innerHTML=TABS.map(([k,lbl])=>{
     const n=k==='all'?active.length:(counts[k]||0);
-    const cls=k==='closed'?' closedtab':(k==='callbooked'?' bookedtab':(k.startsWith('fue')?' email':''));
+    const cls=k==='closed'?' closedtab':(k==='callbooked'?' bookedtab':(k==='cold'?' coldtab':(k.startsWith('fue')?' email':'')));
     return `<div class="tab${cls} ${TAB===k?'on':''}" onclick="setTab('${k}')">${lbl}<span class="cnt">${n}</span></div>`;
   }).join('');
-  const matchTab=c=>TAB==='closed'?c.closed:TAB==='callbooked'?(c.callBooked&&!c.closed):(!c.closed&&!c.callBooked&&(TAB==='all'||tagOf(c)===TAB));
+  const matchTab=c=>TAB==='closed'?c.closed:TAB==='callbooked'?(c.callBooked&&!c.closed):TAB==='cold'?(tagOf(c)==='cold'&&!c.closed&&!c.callBooked):(!c.closed&&!c.callBooked&&tagOf(c)!=='cold'&&(TAB==='all'||tagOf(c)===TAB));
   document.getElementById('convos').innerHTML=LIST.filter(c=>matchTab(c)&&(!q||(c.name+c.preview).toLowerCase().includes(q))).map(c=>`
     <div class="convo ${c.id===CUR?'active':''}" onclick="open_('${c.id}')">
       <div class="avatar" style="background:${c.avatarColor}">${esc((c.name||'?').split(' ').map(w=>w[0]).join('').slice(0,2))}</div>
       <div class="meta">
         <div class="top"><span class="name">${esc(c.name)}</span><span class="time">${ago(c.updated)}</span></div>
         <div class="preview">${esc(c.preview)}</div>
-        <span class="tag ${c.tag}">● ${c.tag==='auto'?'Auto':c.tag==='hot'?'Hot — take over':c.tag==='replied'?'Replied':'Needs review'}</span>
+        <span class="tag ${c.tag}">● ${c.tag==='auto'?'Auto':c.tag==='hot'?'Hot — take over':c.tag==='replied'?'Replied':c.tag==='cold'?'🥶 Cold':'Needs review'}</span>
       </div>
     </div>`).join('')||'<div class="empty" style="padding:30px">No conversations</div>';
 }
