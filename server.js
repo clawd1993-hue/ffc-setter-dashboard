@@ -397,19 +397,28 @@ async function suggestV2(c) {
   // price-deflection bubbles that aren't tree nodes) we keep the saved pointer. We route FROM the last-sent node forward,
   // so re-anchoring never re-sends it. This also replaces the old handover/reload resume (same nearestNode inference,
   // now run always so setter overrides self-heal instead of only when nodeId was missing).
+  // CONFIDENT match only (0.6, not nearestNode's loose 0.22 floor): a mid-flow line partially overlaps unrelated nodes
+  // (a sim showed a situation-question matching 'miss_support' @0.556 and hijacking the pointer → a booking-link skip).
+  // A loose match must NOT override position; below the floor we KEEP the engine's saved pointer.
+  const ANCHOR_CONF = 0.6;
   const _sentNodes = new Set();
-  let _lastAnchor = null;
+  let _lastRealOut = null;
   if (!firstMove) {
     for (const m of c.messages) {
       if (m.dir !== 'out' || !m.text || /^\s*[⚙🎙⚡]/u.test(m.text)) continue;
-      const nn = nearestNode(m.text, tree.nodes);
-      if (nn) { _sentNodes.add(nn); _lastAnchor = nn; }
+      _lastRealOut = m;
+      const [nn, sc] = nearestNodeScored(m.text, tree.nodes);
+      if (nn && sc >= ANCHOR_CONF) c.sent.add(nn), _sentNodes.add(nn); // sent-set = transcript truth (no re-offering)
     }
-    for (const nn of _sentNodes) c.sent.add(nn); // sent-set = transcript truth (prevents re-offering already-sent nodes)
-    if (_lastAnchor) c.nodeId = _lastAnchor;      // snap position to reality (last line that actually went out)
-    else if (!c.nodeId && entry) c.nodeId = entry.id; // no confident match + no saved pointer → safe fallback to entry
+    // RE-ANCHOR strictly to the LAST line that actually went out, and ONLY on a confident match — else trust the saved
+    // pointer (where the engine thinks we are after that line). Anchoring to an EARLIER confident line would skip the last.
+    if (_lastRealOut) {
+      const [nn, sc] = nearestNodeScored(_lastRealOut.text, tree.nodes);
+      if (nn && sc >= ANCHOR_CONF) c.nodeId = nn; // snap position to reality
+    }
+    if (!c.nodeId && entry) c.nodeId = entry.id; // no saved pointer + no confident anchor → safe fallback to entry
   }
-  // GATE GUARD: pastGate is TRANSCRIPT-DERIVED, not a sticky latch — true ONLY if the gate question actually went out.
+  // GATE GUARD: pastGate is TRANSCRIPT-DERIVED, not a sticky latch — true ONLY if the gate question confidently went out.
   // Un-sticks a wrongly-latched pointer and becomes a real guard: GREEN / Proof / booking can't precede a real gate send.
   c.pastGate = _sentNodes.has('gate');
   let target = null, openerSwap = '', priceReply = '', brackets = {}, thought = '', stay = false, holding = '', preBookQuestion = false, preBookPrice = false, faq = null;
@@ -1076,16 +1085,18 @@ Reply with ONLY your next message as this person — no narration, no quotes, no
 let _simNodes = { nodes: [], at: 0 };
 async function simTreeNodes() { if (Date.now() - _simNodes.at < 60000) return _simNodes.nodes; const t = await getSpecial(SIM_TREE_ID, simTreeMem); _simNodes = { nodes: (t && t.nodes) || [], at: Date.now() }; return _simNodes.nodes; }
 function _toks(s) { return (s || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter(w => w.length > 3); }
-function nearestNode(text, nodes) {
-  const tw = new Set(_toks(text)); if (!tw.size) return null; let best = null, bs = 0;
+// token-overlap match of free text → the closest tree node. Returns [bestId, bestScore] (score unthresholded).
+function nearestNodeScored(text, nodes) {
+  const tw = new Set(_toks(text)); if (!tw.size) return [null, 0]; let best = null, bs = 0;
   for (const n of nodes) {
     const body = (n.steps || []).map(s => s.text || '').join(' ') + ' ' + (n.title || '');
     const ns = new Set(_toks(body)); if (!ns.size) continue;
     let ov = 0; for (const w of tw) if (ns.has(w)) ov++;
     const score = ov / Math.max(5, tw.size); if (score > bs) { bs = score; best = n.id; }
   }
-  return bs > 0.22 ? best : null;
+  return [best, bs];
 }
+function nearestNode(text, nodes) { const [id, s] = nearestNodeScored(text, nodes); return s > 0.22 ? id : null; }
 
 async function runOneSim(idx, avatar, style, curveball, version) {
   const isSM = version !== 'v1'; // v2/v3/… = the suggestV2 state-machine brain; v1 = the old stub. "version" labels the SPRINT, not a different code path (bump it each major sprint to track progress).
