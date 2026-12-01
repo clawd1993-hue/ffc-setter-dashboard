@@ -119,6 +119,17 @@
   .btn.skip{background:#fff;border:1px solid var(--line);color:var(--muted);margin-left:auto;}
   .btn.danger{background:#D93025;color:#fff;}
   .btn.danger:hover{background:#b7271d;}
+  .email-btn{background:#fff;border:1px solid var(--line);color:#c0392b;font-size:15px;padding:8px 12px;line-height:1;}
+  .email-btn:hover{background:#fdecea;}
+  .emailbox{border:1px solid var(--line);border-radius:14px;background:#fff;padding:12px;margin:0 20px 10px;box-shadow:0 6px 18px rgba(0,0,0,.08);}
+  .emailbox-head{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted);margin-bottom:8px;}
+  .emailbox-head b{color:var(--text);font-weight:600;}
+  .emailbox-x{margin-left:auto;background:none;border:none;cursor:pointer;font-size:15px;color:var(--muted);}
+  .email-in{width:100%;padding:9px 12px;border:1px solid var(--line);border-radius:10px;outline:none;font-size:14px;margin-bottom:8px;box-sizing:border-box;}
+  .email-tpl{width:auto;min-width:160px;margin:0;}
+  .email-body{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;outline:none;font-size:14px;resize:vertical;box-sizing:border-box;font-family:inherit;}
+  .emailbox-foot{display:flex;align-items:center;gap:10px;margin-top:8px;}
+  .emailbox-foot .send{margin-left:auto;}
   .inputrow{display:flex;gap:10px;align-items:center;}
   .inputrow input{flex:1;padding:10px 14px;border:1px solid var(--line);border-radius:20px;outline:none;font-size:14px;}
   .panel{width:260px;background:#fff;border-left:1px solid var(--line);padding:20px;overflow-y:auto;}
@@ -284,6 +295,7 @@ async function open_(id,keepDraft){
   const hadFocus=keepDraft&&prevEl&&document.activeElement===prevEl;
   const caret=prevEl?prevEl.selectionStart:0;
   const c=await (await fetch('/api/conversation/'+id)).json();
+  window.__convo=c; // current convo (used by the email composer for name/email)
   // auto-refresh: if no NEW message arrived, don't rebuild the pane at all
   // (prevents scroll jumps, closing the flow menu, and wiping a draft)
   const msgSig=sigOf(c);
@@ -349,9 +361,20 @@ async function open_(id,keepDraft){
       <div id="flowmenu" class="flowmenu"></div>
       <div id="cannedmenu" class="flowmenu"></div>
       <div id="emojimenu" class="emojimenu"></div>
+      <div id="emailbox" class="emailbox" style="display:none">
+        <div class="emailbox-head">📧 Email from <b>Paul &lt;support@facelessfunnelchallenge.com&gt;</b>
+          <select id="emailtpl" class="email-in email-tpl" onchange="emailTpl('${c.id}')"><option value="">FU email templates…</option></select>
+          <button class="emailbox-x" title="Close" onclick="toggleEmail('${c.id}')">✕</button>
+        </div>
+        <input id="email-to" class="email-in" placeholder="recipient@email.com" value="${esc(c.email||'')}">
+        <input id="email-subj" class="email-in" placeholder="Subject">
+        <textarea id="email-body" class="email-body" rows="7" placeholder="Write the email…"></textarea>
+        <div class="emailbox-foot"><span class="muted" id="email-note"></span><button class="btn send" onclick="sendEmail('${c.id}')">📧 Send email</button></div>
+      </div>
       <div class="inputrow">
         <button class="btn auto-btn" title="Fire an automation" onclick="openFlows('${c.id}')">⚡</button>
         <button class="btn canned-btn" title="Saved messages" onclick="openCanned('${c.id}')">⭐</button>
+        <button class="btn email-btn" title="Send an email (support@)" onclick="toggleEmail('${c.id}')">📧</button>
         <div class="inputwrap">
           <textarea id="reply" rows="1" autocomplete="off" placeholder="Type your own reply..." oninput="this.style.height='auto';this.style.height=Math.min(this.scrollHeight,220)+'px'" onkeydown="if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();send('${c.id}',this.value);}"></textarea>
           <button class="emoji-btn" title="Emoji" onclick="toggleEmoji()"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.4 2 4 2 4-2 4-2"/><line x1="9" y1="9.2" x2="9.01" y2="9.2"/><line x1="15" y1="9.2" x2="15.01" y2="9.2"/></svg></button>
@@ -507,6 +530,34 @@ async function delCanned(id){
 async function send(id,text){ if(!text||!text.trim())return;
   await fetch('/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,text:text.trim()})});
   open_(id);
+}
+// ---- EMAIL (support@) ----
+const EMAIL_FU_BANK=[
+  {label:'FU1 · soft nudge',subj:'quick one',body:"Hey [name], it's Paul from the Faceless Funnel Challenge 👋\n\nJust circling back — did you get a chance to look at what we covered? Happy to answer anything before you jump on a quick call with the team.\n\nWhat's holding you back right now?"},
+  {label:'FU2 · value + call',subj:'the fastest way to your first sales',body:"Hey [name], the quickest path for you is simple: our team builds your site, loads it with proven products, and sets up your first ad — so you're selling in days, not months.\n\nWant me to grab you a spot on a quick call with our Head Coach to walk through exactly what that'd look like for you?"},
+  {label:'FU3 · remove friction',subj:"what's the one thing?",body:"Hey [name], be honest with me — what's the ONE thing holding you back from getting started?\n\nWhatever it is (time, money, not sure it'll work), tell me and I'll give it to you straight. No pressure either way."},
+  {label:'FU4 · last check-in',subj:'should I close this out?',body:"Hey [name], haven't heard back so I'll assume now's not the right time — totally fine.\n\nIf you do still want to get your first sales online, just reply here and I'll get you sorted. Otherwise I'll leave you to it 🙏"},
+];
+function toggleEmail(id){const b=document.getElementById('emailbox');if(!b)return;const show=b.style.display==='none';b.style.display=show?'block':'none';
+  if(show){const t=document.getElementById('emailtpl');if(t&&t.options.length<=1){EMAIL_FU_BANK.forEach((e,i)=>{const o=document.createElement('option');o.value=i;o.textContent=e.label;t.appendChild(o);});}
+    const body=document.getElementById('email-body');if(body)body.focus();}}
+function emailTpl(id){const t=document.getElementById('emailtpl');const e=EMAIL_FU_BANK[t.value];if(!e)return;
+  const c=window.__convo||{}; const nm=(c.realName||c.name||'there').split(' ')[0];
+  document.getElementById('email-subj').value=e.subj;
+  document.getElementById('email-body').value=e.body.replace(/\[name\]/g,nm);
+  t.value='';}
+async function sendEmail(id){
+  const to=(document.getElementById('email-to').value||'').trim();
+  const subject=(document.getElementById('email-subj').value||'').trim();
+  const body=(document.getElementById('email-body').value||'').trim();
+  const note=document.getElementById('email-note');
+  if(!to){if(note)note.textContent='⚠️ no recipient email';return;}
+  if(!subject&&!body){if(note)note.textContent='⚠️ empty email';return;}
+  if(note)note.textContent='sending…';
+  const r=await fetch('/api/send-email',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,to,subject,body})});
+  const j=await r.json().catch(()=>({}));
+  if(j.ok){toggleEmail(id);open_(id);}
+  else if(note)note.textContent='❌ '+(j.note||j.error||'send failed');
 }
 // approve a multi-step AI suggestion (fires automations + sends messages in order)
 async function sendSeq(id){
