@@ -1061,19 +1061,24 @@ app.get('/api/conversation/:id', async (req, res) => {
     const step = parseInt(rungM[1], 10);
     // DM nudge draft — only if the DM hasn't been sent this rung yet
     if (!c.fuDm) {
-      if ((!c.fuSuggestion || c.fuSuggestion.step !== step) && (!c.fuSuggestion || !c.fuSuggestion.pending)) {
+      if (step === 1) { // FU1 is FIXED "[FirstName]?" — always re-sync (no stale cache)
+        const fn = c.firstName || (c.realName || '').trim().split(/\s+/)[0] || (c.name || '').trim().split(/\s+/)[0] || '';
+        const t = fn ? `${fn}?` : 'You there?';
+        if (!c.fuSuggestion || c.fuSuggestion.text !== t) { c.fuSuggestion = { text: t, step, t: Date.now() }; touch(c); }
+      } else if ((!c.fuSuggestion || c.fuSuggestion.step !== step) && (!c.fuSuggestion || !c.fuSuggestion.pending)) {
         c.fuSuggestion = { text: '', step, pending: true, t: Date.now() };
         generateFuSuggestion(c, step).catch(() => {});
       }
     } else if (c.fuSuggestion) delete c.fuSuggestion;
     // email draft — only on an email rung (1-3) and only if the email hasn't been sent yet
     if (step <= FU_EMAIL_RUNGS && !c.fuEm) {
-      if (!c.emailFuSuggestion || c.emailFuSuggestion.step !== step) {
-        if (step === 1) { c.emailFuSuggestion = { ...EMAIL_FU1, step, t: Date.now() }; touch(c); } // fixed copy/paste template
-        else if (!c.emailFuSuggestion || !c.emailFuSuggestion.pending) {
-          c.emailFuSuggestion = { subject: '', body: '', step, pending: true, t: Date.now() };
-          generateEmailFuSuggestion(c, step).catch(() => {});
+      if (step === 1) { // FUE1 is the FIXED template — always re-sync so edits propagate (no stale cache)
+        if (!c.emailFuSuggestion || c.emailFuSuggestion.subject !== EMAIL_FU1.subject || c.emailFuSuggestion.body !== EMAIL_FU1.body) {
+          c.emailFuSuggestion = { ...EMAIL_FU1, step, t: Date.now() }; touch(c);
         }
+      } else if ((!c.emailFuSuggestion || c.emailFuSuggestion.step !== step) && (!c.emailFuSuggestion || !c.emailFuSuggestion.pending)) {
+        c.emailFuSuggestion = { subject: '', body: '', step, pending: true, t: Date.now() };
+        generateEmailFuSuggestion(c, step).catch(() => {});
       }
     } else if (c.emailFuSuggestion) delete c.emailFuSuggestion;
   } else { if (c.fuSuggestion) delete c.fuSuggestion; if (c.emailFuSuggestion) delete c.emailFuSuggestion; }
