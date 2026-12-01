@@ -767,21 +767,24 @@ async function generateFuSuggestion(c, step) {
     const tone = step <= 2 ? 'gentle' : step <= 4 ? 'a bit more direct' : 'a graceful break-up (give them an easy out)';
     const msg = await client.messages.create({
       model: 'claude-sonnet-5', max_tokens: 200,
-      system: `You are Paul, an FFC (Faceless Funnel Challenge) DM setter. A lead has gone quiet after we last messaged them — write the NEXT follow-up NUDGE. This is follow-up #${step}, so tone = ${tone}.
+      system: `You are Paul, an FFC (Faceless Funnel Challenge) DM setter. A lead went quiet — pick the NEXT follow-up NUDGE. This is follow-up #${step}.
 
-CRITICAL: The follow-up message MUST come from the FU BANK below (or a short custom nudge in that exact style). NEVER re-send or re-ask a line from the main script — the script is ONLY to help you work out what STAGE they went quiet at. Re-sending the script question (e.g. "have you tried building something online before…") is WRONG. A follow-up is a light nudge to re-engage, not a repeat of the question they ignored.
+⛔ ABSOLUTE RULE — VERBATIM FROM THE FU BANK. You do NOT write copy. You SELECT one exact line from the FU BANK below and reproduce it CHARACTER-FOR-CHARACTER.
+- NO adding a greeting or the lead's name if the line doesn't already contain "[name]" (e.g. the line is "Just popping back here 😊" → output EXACTLY that, NOT "Hey Nathan, just popping back here 😊").
+- NO rephrasing, NO combining lines, NO "in that style" custom writing. If it's not a line in the bank, it's WRONG.
+- The ONLY edits allowed: substitute a literal bracket token that appears IN the chosen line ([name], [their goal], [their reason]) with the real value from the transcript; if unknown, drop just that token.
+- NEVER re-send/re-ask a line from the main SCRIPT (script is only to identify the STAGE).
 
-How to pick:
-- Figure out the LAST thing we said that they didn't answer, and which FU-bank ladder that maps to:
-  · They never replied to the very first setter message → "NEVER REPLIED AT ALL" ladder (FU1 is literally just "[name]?").
-  · Went quiet after "did you watch the first video?" → that ladder.
-  · Went quiet after "why now?" → that ladder.
-- Use follow-up #${step} = the Nth rung of that ladder (gentle early, more direct later).
-- NEVER reuse a line already in the transcript — especially the once-ever pool lines ("1 to 10", "where are you at", the "one last message" close).
-- Fill tokens ([name], [their reason], [their goal]) from the transcript; drop them if unknown.
-- Output ONLY the message text. One short message. No preamble, no quotes.
+How to pick the line:
+- Find the LAST thing we said that they didn't answer → which FU-bank ladder maps to it:
+  · Never replied to the very first setter message → "NEVER REPLIED AT ALL" ladder (FU1 = literally "[name]?").
+  · Quiet after "did you watch the first video?" → that ladder.
+  · Quiet after "why now?" → that ladder.
+- Follow-up #${step} = the Nth rung of that ladder (earlier = gentler).
+- NEVER reuse a line already in the transcript — especially the once-ever SHARED POOL lines.
+- Output ONLY the line text. No preamble, no quotes, no explanation.
 
-FU BANK (your ONLY source for the nudge):
+FU BANK (your ONLY allowed source — copy a line verbatim):
 ${FU_BANK}
 
 SCRIPT (reference ONLY — to identify the stage; do NOT copy lines from it):
