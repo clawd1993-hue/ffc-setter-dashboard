@@ -780,6 +780,7 @@ app.post('/manychat/inbound', async (req, res) => {
   }
   if (text) {
     c.messages.push({ dir: 'in', text, t: Date.now() });
+    c.fuSent = 0; delete c.fuSuggestion; // lead re-engaged → reset the FU ladder (next quiet-spell starts fresh at FU1)
     // BRIDGE: match this text to a recent proxy text to link tgId <-> this convo
     if (!c.tgId) {
       const n = norm(text);
@@ -865,22 +866,23 @@ app.post('/manychat/mirror', (req, res) => {
 // status is DERIVED from the last message: they messaged last -> "review" (needs reply);
 // we messaged last & recent -> "replied"; we messaged last & gone quiet -> escalates into the
 // follow-up ladder FU1..FU5 by how long they've been silent (Follow-Up system, Phase 1 plumbing).
-// Cumulative hours of silence (from our last message) to reach each step. CONFIG — tweakable.
-// FU1 @1h, FU2 @+12h(=13), FU3 @+24h(=37), FU4 @+24h(=61), FU5 @+72h(=133).
-const FU_THRESHOLDS_H = [1, 13, 37, 61, 133];
-function fuStepForSilence(hours) {
-  let step = 0;
-  for (let i = 0; i < FU_THRESHOLDS_H.length; i++) if (hours >= FU_THRESHOLDS_H[i]) step = i + 1;
-  return step; // 0 = not overdue yet; 1..5 = FU step
-}
+// FU ladder = a POINTER (c.fuSent, 0-5) + a GAP before the NEXT rung is due, measured from OUR last message.
+// The rung is owned by the pointer (always fires in order, one at a time) — NOT derived from elapsed time
+// (that was the old bug: sending FU1 re-read as FU1 forever). GAP[fuSent] = hours to wait before FU(fuSent+1).
+// Cadence preserved from the old cumulative thresholds [1,13,37,61,133] → inter-rung gaps below. CONFIG — tweakable.
+// FU1 @1h after our last msg · FU2 @+12h after FU1 sent · FU3 @+24h · FU4 @+24h · FU5 @+72h. Pointer resets to 0 on any lead reply.
+const FU_GAPS_H = [1, 12, 24, 24, 72];
 function statusOf(c) {
   const last = c.messages && c.messages.at(-1);
   if (!last) return 'review';
   // Only a REAL setter reply (outbound, NOT a bot/automation mirror) counts as "we replied".
   // A fired automation / welcome mirror does NOT — a setter still needs to pick the lead up.
   if (last.dir === 'out' && !last.mirror) {         // a human setter spoke last
-    const step = fuStepForSilence((Date.now() - last.t) / 3600000);
-    return step ? ('fu' + step) : 'replied';        // recent = replied; aged = fu1..fu5
+    const sent = c.fuSent || 0;
+    if (sent >= 5) return 'replied';                // ladder exhausted → dormant (break-up already sent)
+    const dueAfterH = FU_GAPS_H[sent];              // wait this long since our last msg before the next rung is due
+    const quietH = (Date.now() - last.t) / 3600000;
+    return quietH >= dueAfterH ? ('fu' + (sent + 1)) : 'replied'; // next rung due in order, else waiting
   }
   // last was the lead (inbound) OR only a bot automation (mirror) → a setter needs to act = review.
   // Exception: a setter manually marked replied AFTER the last inbound (auto-reverts on next inbound).
@@ -922,7 +924,9 @@ app.post('/api/send', async (req, res) => {
   const { id, text } = req.body; const c = convo(id); if (!c) return res.status(404).json({ error: 'not found' });
   const out = (text || (c.suggestion && c.suggestion.text) || '').trim(); if (!out) return res.status(400).json({ error: 'empty' });
   if (!SEND_ENABLED) { return res.json({ ok: false, blocked: true, note: 'Sending is OFF (SEND_ENABLED not set). Nothing was sent to the lead.' }); }
+  const fuDue = (/^fu([1-5])$/.exec(statusOf(c)) || [])[1]; // was this lead FU-due? (compute BEFORE pushing the outbound)
   const r = await sendText(c.subscriber_id, out);
+  if (fuDue) { c.fuSent = parseInt(fuDue, 10); delete c.fuSuggestion; } // this send worked the due rung → advance the pointer in order (next rung paces off this send)
   c.messages.push({ dir: 'out', text: out, t: Date.now() }); c.suggestion = null; c.tag = 'replied'; touch(c);
   res.json({ ok: true, manychat: r });
 });
