@@ -22,8 +22,13 @@ const path = require('path');
 const PORT = process.env.PORT || 3461;
 // SEND_ENABLED: lets a HUMAN send from the dashboard (the Send button). Default off.
 const SEND_ENABLED = (process.env.SEND_ENABLED || '').toLowerCase() === 'on';
-// AUTO_SEND_ENABLED: lets the app AUTONOMOUSLY reply (Auto mode) with ZERO human. Default off, kept off.
-const AUTO_SEND_ENABLED = (process.env.AUTO_SEND_ENABLED || '').toLowerCase() === 'on';
+// 🔒 AUTONOMOUS_ALLOWED: HARD CODE LOCK. While false, the app can NEVER auto-send to a lead — not even
+// if someone sets AUTO_SEND_ENABLED=on by mistake. Enabling autonomous mode requires editing THIS line +
+// a deploy (a deliberate code change), not a one-click env toggle. Keep false until we truly go autonomous.
+const AUTONOMOUS_ALLOWED = false;
+// AUTO_SEND_ENABLED: lets the app AUTONOMOUSLY reply (Auto mode) with ZERO human. Requires BOTH the hard lock
+// above AND the env var. Default off, kept off.
+const AUTO_SEND_ENABLED = AUTONOMOUS_ALLOWED && (process.env.AUTO_SEND_ENABLED || '').toLowerCase() === 'on';
 const MANYCHAT_TOKEN = process.env.MANYCHAT_TOKEN || '';        // Pro plan, Settings -> API
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || '';  // reuse ours
 const MC_BASE = 'https://api.manychat.com';
@@ -1316,5 +1321,8 @@ app.delete('/api/bookmarks/:id', async (req, res) => {
 app.get('/health', (_req, res) => res.json({ ok: true, manychat: !!MANYCHAT_TOKEN, brain: !!ANTHROPIC_API_KEY, db: USE_DB, convos: db.conversations.length }));
 
 bootLoad().finally(() => {
-  app.listen(PORT, () => console.log(`FFC Setter on http://localhost:${PORT}  (manychat:${!!MANYCHAT_TOKEN} brain:${!!ANTHROPIC_API_KEY} db:${USE_DB})`));
+  app.listen(PORT, () => {
+    console.log(`FFC Setter on http://localhost:${PORT}  (manychat:${!!MANYCHAT_TOKEN} brain:${!!ANTHROPIC_API_KEY} db:${USE_DB})`);
+    console.log(`🔒 SEND POSTURE — humanSend(SEND_ENABLED):${SEND_ENABLED}  autoSend(AUTO_SEND_ENABLED):${AUTO_SEND_ENABLED}  hardLock(AUTONOMOUS_ALLOWED):${AUTONOMOUS_ALLOWED}  → ${AUTO_SEND_ENABLED ? '⚠️ BOT CAN AUTO-SEND' : 'bot CANNOT auto-send (human approval only)'}`);
+  });
 });
