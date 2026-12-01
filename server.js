@@ -758,7 +758,7 @@ LATE / BREAK-UP: "Hey [name] 👋 how's the challenge going, did you get your fi
 
 // FUE1 = a FIXED copy/paste email (NOT AI). Its only job: bounce them back to the live Telegram chat.
 const EMAIL_FU1 = {
-  subject: 'did you see my reply? 👀',
+  subject: 'did you see my reply?',
   body: `Hey, Paul here 👋
 
 Shot you a message over on Telegram and wanted to make sure it didn't get buried — didn't want you thinking I left you on read lol.
@@ -830,7 +830,7 @@ RULES:
 - Reference what you actually know about them from the transcript (their goal/situation) naturally.
 - Goal: re-engage → get them on a quick call with our Head Coach. Never pushy, never desperate.
 - Plain text only (no markdown, no links, no images). Sign off as "Paul".
-- Output ONLY compact JSON: {"subject":"<short, lowercase-ish, under 6 words>","body":"<the email text>"}`,
+- Output ONLY compact JSON: {"subject":"<short, lowercase-ish, under 6 words, NO emojis in the subject>","body":"<the email text>"}`,
       messages: [{ role: 'user', content: `Lead first name: ${firstName || '(unknown)'} — use naturally, drop if unknown (never leave a literal [name]).\n\nTranscript:\n${transcript}\n\nWrite FU email #${step}. JSON only.` }],
     });
     const txt = (msg.content.find(b => b.type === 'text') || {}).text || '';
