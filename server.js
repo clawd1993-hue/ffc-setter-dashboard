@@ -762,19 +762,43 @@ BUMPS (no-question pokes): "👋" · "Are you getting my messages? 🙂" — use
 LATE / BREAK-UP: "Hey [name] 👋 how's the challenge going, did you get your first products up yet? And you said [their reason], how's that looking now?"`;
 
 // FUE1 = a FIXED copy/paste email (NOT AI). Its only job: bounce them back to the live Telegram chat.
-const EMAIL_FU1 = {
-  subject: 'did you see my reply?',
-  body: `Hey, Paul here 👋
-
-Shot you a message over on Telegram and wanted to make sure it didn't get buried — didn't want you thinking I left you on read lol.
-
-You seeing my reply here? 👇
-https://telegram.me/Paul_marvin_abbot
-
-Even a quick 👍 back lets me know you got it.
-
-— Paul`,
+const FU_LINK = 'https://telegram.me/Paul_marvin_abbot';
+// ── FU VARIATIONS (fixed, no AI). 3 per rung. A lead who re-enters a rung cycles to the next variant
+//    (c.fuSeenDm[rung] / c.fuSeenEm[rung] counts the sends; index = count % 3). "[name]" fills from first name.
+const FU_DM_VARIANTS = {
+  1: ['[name]?', '[name] you about?', 'you still there [name]?'],
+  2: ['Just popping back here 😊', 'Hey [name], circling back — still keen or has it dropped off?', "No rush [name], just didn't want this to slip through the cracks"],
+  3: ['Real quick [name], still looking into this or has it dropped down the list?', 'Where you at with this [name]? Still interested or should I leave you to it?', 'Just curious [name], 1 to 10 how serious are you about actually making this happen?'],
+  4: ["Last thing from me [name] 😊 is there a better time for us to pick this up?", "Not trying to fill your inbox [name], just let me know if now's not the right time", '[name], should I close this out or you still want in?'],
+  5: ["Alright [name], I'll leave you to it — door's open if you ever change your mind 🙏", 'No worries [name], I\'ll stop here. Reach out anytime if you wanna get started', "Gonna leave it here [name] — you've got everything you need, just shout if you want a hand"],
 };
+const EMAIL_VARIANTS = {
+  1: [
+    { subject: 'did you see my reply?', body: `Hey, Paul here 👋\n\nShot you a message over on Telegram and wanted to make sure it didn't get buried — didn't want you thinking I left you on read lol.\n\nYou seeing my reply here? 👇\n${FU_LINK}\n\nEven a quick 👍 back lets me know you got it.\n\n— Paul` },
+    { subject: 'you around?', body: `Hey, it's Paul 👋\n\nDropped you a message on Telegram and didn't hear back — just want to make sure it actually reached you.\n\nJump back in here 👇\n${FU_LINK}\n\n— Paul` },
+    { subject: 'quick one', body: `Hey, Paul here.\n\nMy last message on Telegram went quiet — no stress, just didn't want you to miss it.\n\nHere's the thread 👇\n${FU_LINK}\n\nShoot me a reply when you get a sec.\n\n— Paul` },
+  ],
+  2: [
+    { subject: 'did I lose you?', body: `Just checking in, our chat went quiet on Telegram and I don't want you to miss out on the help you've already got access to.\n\nYou can jump back in here 👇\n${FU_LINK}\n\nTalk soon,\nPaul` },
+    { subject: 'still with me?', body: `Hey, Paul here.\n\nWe went quiet on Telegram — totally get it, life gets busy. But you've already got access to everything, would hate for it to sit there unused.\n\nPick it back up here 👇\n${FU_LINK}\n\nPaul` },
+    { subject: 'you good?', body: `Hey, it's Paul.\n\nHaven't heard from you since our Telegram chat — just want to make sure you're not stuck on anything.\n\nI'm right here 👇\n${FU_LINK}\n\nPaul` },
+  ],
+  3: [
+    { subject: 'last one from me', body: `Hey, Paul here.\n\nDon't want to keep cluttering your inbox so this'll be my last one. You've still got access to everything on your end — be a shame to let it go to waste.\n\nIf you wanna pick it back up, I'm right here 👇\n${FU_LINK}\n\nNo worries either way — door's open.\nPaul` },
+    { subject: 'closing this out', body: `Hey, it's Paul.\n\nI'll stop reaching out after this — don't want to be that guy in your inbox. But everything's still there waiting if you want it.\n\nOne tap and we pick up where we left off 👇\n${FU_LINK}\n\nAll the best either way,\nPaul` },
+    { subject: 'door is open', body: `Hey, Paul here.\n\nThis is my last nudge — no hard feelings if the timing's off. Just know the help you unlocked is still sitting there for you.\n\nWhenever you're ready 👇\n${FU_LINK}\n\nPaul` },
+  ],
+};
+// pick the right variant for a lead based on how many times they've been through this rung on this channel
+function pickFuDm(step, seen, firstName) {
+  const list = FU_DM_VARIANTS[step] || ['[name]?'];
+  let t = list[(seen || 0) % list.length];
+  return firstName ? t.replace(/\[name\]/g, firstName) : t.replace(/\[name\]\??,?\s*/g, '').replace(/^\s*,\s*/, '').trim() || 'You there?';
+}
+function pickFuEmail(step, seen) {
+  const list = EMAIL_VARIANTS[step] || EMAIL_VARIANTS[1];
+  return list[(seen || 0) % list.length];
+}
 
 async function generateFuSuggestion(c, step) {
   // FU1 is ALWAYS just "[FirstName]?" — fixed, no AI (Michael's rule, stated repeatedly).
@@ -1041,8 +1065,8 @@ function fuAdvance(c, channel) {
   const anchor = c.fuAnchorT || ((c.messages.at(-1) || {}).t) || Date.now();
   if ((Date.now() - anchor) / 3600000 < FU_GAPS_H[step]) return; // rung not due → not an FU send, leave the ladder
   const n = step + 1;
-  if (channel === 'dm') { c.fuDm = true; delete c.fuSuggestion; }    // DM sent → clear its card (email card stays)
-  else { c.fuEm = true; delete c.emailFuSuggestion; }                // email sent → clear its card (DM card stays)
+  if (channel === 'dm') { c.fuDm = true; delete c.fuSuggestion; c.fuSeenDm = c.fuSeenDm || {}; c.fuSeenDm[n] = (c.fuSeenDm[n] || 0) + 1; } // DM sent → clear card + cycle variant
+  else { c.fuEm = true; delete c.emailFuSuggestion; c.fuSeenEm = c.fuSeenEm || {}; c.fuSeenEm[n] = (c.fuSeenEm[n] || 0) + 1; }           // email sent → clear card + cycle variant
   if (c.fuDm && (c.fuEm || n > FU_EMAIL_RUNGS)) {                    // BOTH done → clear the box, dormant, start next rung's clock
     c.fuStep = step + 1; c.fuDm = false; c.fuEm = false; c.fuAnchorT = Date.now();
     delete c.fuSuggestion; delete c.emailFuSuggestion;
@@ -1064,26 +1088,17 @@ app.get('/api/conversation/:id', async (req, res) => {
   if (req.query.refu) { delete c.fuSuggestion; delete c.emailFuSuggestion; } // ?refu=1 forces fresh drafts
   if (rungM) {
     const step = parseInt(rungM[1], 10);
-    // DM nudge draft — only if the DM hasn't been sent this rung yet
+    const fn = c.firstName || (c.realName || '').trim().split(/\s+/)[0] || (c.name || '').trim().split(/\s+/)[0] || '';
+    // DM nudge — pick the variant for this rung + how many times they've cycled through it (always re-sync, no AI)
     if (!c.fuDm) {
-      if (step === 1) { // FU1 is FIXED "[FirstName]?" — always re-sync (no stale cache)
-        const fn = c.firstName || (c.realName || '').trim().split(/\s+/)[0] || (c.name || '').trim().split(/\s+/)[0] || '';
-        const t = fn ? `${fn}?` : 'You there?';
-        if (!c.fuSuggestion || c.fuSuggestion.text !== t) { c.fuSuggestion = { text: t, step, t: Date.now() }; touch(c); }
-      } else if ((!c.fuSuggestion || c.fuSuggestion.step !== step) && (!c.fuSuggestion || !c.fuSuggestion.pending)) {
-        c.fuSuggestion = { text: '', step, pending: true, t: Date.now() };
-        generateFuSuggestion(c, step).catch(() => {});
-      }
+      const text = pickFuDm(step, (c.fuSeenDm || {})[step] || 0, fn);
+      if (!c.fuSuggestion || c.fuSuggestion.text !== text) { c.fuSuggestion = { text, step, t: Date.now() }; touch(c); }
     } else if (c.fuSuggestion) delete c.fuSuggestion;
-    // email draft — only on an email rung (1-3) and only if the email hasn't been sent yet
+    // email — only on an email rung (1-3); pick the variant for this rung + cycle count
     if (step <= FU_EMAIL_RUNGS && !c.fuEm) {
-      if (step === 1) { // FUE1 is the FIXED template — always re-sync so edits propagate (no stale cache)
-        if (!c.emailFuSuggestion || c.emailFuSuggestion.subject !== EMAIL_FU1.subject || c.emailFuSuggestion.body !== EMAIL_FU1.body) {
-          c.emailFuSuggestion = { ...EMAIL_FU1, step, t: Date.now() }; touch(c);
-        }
-      } else if ((!c.emailFuSuggestion || c.emailFuSuggestion.step !== step) && (!c.emailFuSuggestion || !c.emailFuSuggestion.pending)) {
-        c.emailFuSuggestion = { subject: '', body: '', step, pending: true, t: Date.now() };
-        generateEmailFuSuggestion(c, step).catch(() => {});
+      const e = pickFuEmail(step, (c.fuSeenEm || {})[step] || 0);
+      if (!c.emailFuSuggestion || c.emailFuSuggestion.subject !== e.subject || c.emailFuSuggestion.body !== e.body) {
+        c.emailFuSuggestion = { ...e, step, t: Date.now() }; touch(c);
       }
     } else if (c.emailFuSuggestion) delete c.emailFuSuggestion;
   } else { if (c.fuSuggestion) delete c.fuSuggestion; if (c.emailFuSuggestion) delete c.emailFuSuggestion; }
