@@ -756,6 +756,21 @@ BUMPS (no-question pokes): "👋" · "Are you getting my messages? 🙂" — use
 
 LATE / BREAK-UP: "Hey [name] 👋 how's the challenge going, did you get your first products up yet? And you said [their reason], how's that looking now?"`;
 
+// FUE1 = a FIXED copy/paste email (NOT AI). Its only job: bounce them back to the live Telegram chat.
+const EMAIL_FU1 = {
+  subject: 'did you see my reply? 👀',
+  body: `Hey, Paul here 👋
+
+Shot you a message over on Telegram and wanted to make sure it didn't get buried — didn't want you thinking I left you on read lol.
+
+You seeing my reply here? 👇
+https://telegram.me/Paul_marvin_abbot?start=w59926033
+
+Even a quick 👍 back lets me know you got it.
+
+— Paul`,
+};
+
 async function generateFuSuggestion(c, step) {
   if (!ANTHROPIC_API_KEY) { c.fuSuggestion = { text: '(set ANTHROPIC_API_KEY)', step, t: Date.now(), stub: true }; return; }
   try {
@@ -1048,9 +1063,12 @@ app.get('/api/conversation/:id', async (req, res) => {
     } else if (c.fuSuggestion) delete c.fuSuggestion;
     // email draft — only on an email rung (1-3) and only if the email hasn't been sent yet
     if (step <= FU_EMAIL_RUNGS && !c.fuEm) {
-      if ((!c.emailFuSuggestion || c.emailFuSuggestion.step !== step) && (!c.emailFuSuggestion || !c.emailFuSuggestion.pending)) {
-        c.emailFuSuggestion = { subject: '', body: '', step, pending: true, t: Date.now() };
-        generateEmailFuSuggestion(c, step).catch(() => {});
+      if (!c.emailFuSuggestion || c.emailFuSuggestion.step !== step) {
+        if (step === 1) { c.emailFuSuggestion = { ...EMAIL_FU1, step, t: Date.now() }; touch(c); } // fixed copy/paste template
+        else if (!c.emailFuSuggestion || !c.emailFuSuggestion.pending) {
+          c.emailFuSuggestion = { subject: '', body: '', step, pending: true, t: Date.now() };
+          generateEmailFuSuggestion(c, step).catch(() => {});
+        }
       }
     } else if (c.emailFuSuggestion) delete c.emailFuSuggestion;
   } else { if (c.fuSuggestion) delete c.fuSuggestion; if (c.emailFuSuggestion) delete c.emailFuSuggestion; }
