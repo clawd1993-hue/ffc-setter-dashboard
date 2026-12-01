@@ -387,17 +387,31 @@ async function suggestV2(c) {
   c.pastGate = c.pastGate || false;  // once the Gate is reached, the script itself handles money → no standalone price deflection
   c.answeredFaqs = c.answeredFaqs || []; // FAQ ids already answered this convo → don't re-paste the same canned line (Bucket D)
   c.noProgress = c.noProgress || 0; // consecutive turns that didn't advance the node → feeds the stuck/looping hard-stopper (#14 guardrail)
-  if (c.sent.has('gate')) c.pastGate = true; // timing-proof: once the Gate node has EVER been sent, we're post-gate on every later turn (covers stay/advance/chain edge cases)
   const firstMove = !c.messages.some(m => m.dir === 'out');
-  // HANDOVER / RELOAD RESUME: the convo already has setter messages but we have NO saved position (c.nodeId).
-  // This happens when the opening ran in ManyChat (only mirrored in as text) or c.nodeId was lost on a reload.
-  // Infer where we are from the LAST scripted setter message so we resume at that node instead of re-entering
-  // at the top (which re-offers the welcome-stage steps like the Welcome VN). No match → safe fallback to entry.
-  if (!firstMove && !c.nodeId) {
-    const lastOut = [...c.messages].reverse().find(m => m.dir === 'out' && m.text && !/^\s*[⚙🎙⚡]/u.test(m.text));
-    const resumeId = lastOut ? nearestNode(lastOut.text, tree.nodes) : null;
-    if (resumeId) { c.nodeId = resumeId; c.sent.add(resumeId); } // land on the node whose question the lead just answered
+  // POSITION = TRANSCRIPT TRUTH (fix 2026-12-01). In approve-mode the setter frequently sends their OWN wording,
+  // while suggestV2 advances c.nodeId on suggestion-GENERATION (not on send) → the saved pointer drifts AHEAD of the
+  // real convo. (Live bug: pointer parked at green1 while the transcript was 3 nodes back at s3_job → the engine read a
+  // PRE-gate answer as a GREEN gate-pass and fired Proof + booking to an unqualified lead, never asking the gate.)
+  // FIX: every turn, map each REAL sent setter line (skip ⚙️/🎙️/⚡ automation mirrors) to its node via nearestNode and
+  // RE-ANCHOR to the LAST one. nearestNode only returns a match above its 0.22 confidence floor → below that (e.g. FAQ /
+  // price-deflection bubbles that aren't tree nodes) we keep the saved pointer. We route FROM the last-sent node forward,
+  // so re-anchoring never re-sends it. This also replaces the old handover/reload resume (same nearestNode inference,
+  // now run always so setter overrides self-heal instead of only when nodeId was missing).
+  const _sentNodes = new Set();
+  let _lastAnchor = null;
+  if (!firstMove) {
+    for (const m of c.messages) {
+      if (m.dir !== 'out' || !m.text || /^\s*[⚙🎙⚡]/u.test(m.text)) continue;
+      const nn = nearestNode(m.text, tree.nodes);
+      if (nn) { _sentNodes.add(nn); _lastAnchor = nn; }
+    }
+    for (const nn of _sentNodes) c.sent.add(nn); // sent-set = transcript truth (prevents re-offering already-sent nodes)
+    if (_lastAnchor) c.nodeId = _lastAnchor;      // snap position to reality (last line that actually went out)
+    else if (!c.nodeId && entry) c.nodeId = entry.id; // no confident match + no saved pointer → safe fallback to entry
   }
+  // GATE GUARD: pastGate is TRANSCRIPT-DERIVED, not a sticky latch — true ONLY if the gate question actually went out.
+  // Un-sticks a wrongly-latched pointer and becomes a real guard: GREEN / Proof / booking can't precede a real gate send.
+  c.pastGate = _sentNodes.has('gate');
   let target = null, openerSwap = '', priceReply = '', brackets = {}, thought = '', stay = false, holding = '', preBookQuestion = false, preBookPrice = false, faq = null;
   const FAQS = await getFaqs(); // swappable DB (Supabase __faqs__) — see /api/faqs
   if (firstMove) {
