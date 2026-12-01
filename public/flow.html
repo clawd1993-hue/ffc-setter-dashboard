@@ -985,6 +985,7 @@ function wireInteractions(){
       if(txt) txt.addEventListener('pointerdown',ev=>{ if(txt.getAttribute('contenteditable')==='true') ev.stopPropagation(); });
     });
     el.addEventListener('pointerdown',ev=>{
+      if(!wbUnlocked()) return; // 🔒 locked → no dragging bubbles
       if(ev.target.classList.contains('port')) return; // handled below
       if(ev.target.classList.contains('rev-toggle')) return; // review toggle, not a drag
       if(ev.target.classList.contains('node-del')) return; // delete button, not a drag
@@ -997,6 +998,7 @@ function wireInteractions(){
     });
     const outPort=el.querySelector('.port.out'); if(!outPort) return;
     outPort.addEventListener('pointerdown',ev=>{
+      if(!wbUnlocked()) return; // 🔒 locked → no drawing new arrows
       ev.stopPropagation();
       link={from:id};
       tempPath=document.createElementNS('http://www.w3.org/2000/svg','path');
@@ -1017,6 +1019,7 @@ document.addEventListener('pointermove',ev=>{
     drag.el.style.left=n.x+'px'; drag.el.style.top=n.y+'px';
     drawWires();
   } else if(labelDrag){
+    if(!wbUnlocked()) return; // 🔒 locked → no bending arrows (a plain click still jumps via pointerup)
     const p=toCanvas(ev.clientX,ev.clientY);
     edges[labelDrag.i].mid={x:p.x, y:p.y};              // drag label = bend the arrow through it
     if(Math.hypot(ev.clientX-labelDrag.sx, ev.clientY-labelDrag.sy)>4) labelDrag.moved=true;
