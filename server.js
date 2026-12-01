@@ -391,6 +391,8 @@ async function suggestV2(c) {
     const _burstPlain = _burst.map(m => m.text).join(' ') || (lastIn ? lastIn.text : ''); // raw, for regex scans + bracket grounding
     const lastBurstText = _burst.length > 1 ? _burst.map((m, i) => `(msg ${i + 1}) ${m.text}`).join('\n') : _burstPlain; // labeled sequence when it's a real burst
     const _burstNote = _burst.length > 1 ? '\n(The lead sent several messages in a row — treat them as ONE turn. Respond to their overall / most recent intent. IMPORTANT: if a LATER message retracts or overrides an earlier one (e.g. "nvm", "forget it", "actually just send it", "I\'m in", "doesn\'t matter"), do NOT act on the retracted earlier question — go with their FINAL intent, which usually means there is nothing to handle so we simply move forward.)' : '';
+    // ROUTING needs DIFFERENT burst guidance than triage: for routing, the ONLY thing that matters is the bubble that ANSWERS the question we asked — side-questions (price, "what's the catch") are handled by a separate step and must NOT sway the branch choice.
+    const _burstNoteRouting = _burst.length > 1 ? '\n(The lead sent several messages in a row. To route, use ONLY the part that ANSWERS the question you asked — even if phrased as a question. IGNORE bubbles that are separate side-questions / objections handled elsewhere (price, "what\'s the catch", "is it legit") — they must NOT change which branch you pick. If no bubble answers your question, choose "stay".)' : '';
     const recent = transcriptOf(c).split('\n').slice(-6).join('\n');
     const Anthropic = require('@anthropic-ai/sdk'); const client = new Anthropic({ apiKey: ANTHROPIC_API_KEY });
     // --- TRIAGE CALL (atomic, ONE job): did the lead ask something we must HANDLE before advancing? price / known-FAQ / novel-defer / none.
@@ -437,7 +439,7 @@ ${(tree.rules || []).map(r => '- ' + r).join('\n')}
 
 You just sent: "${_msgText(cur)}"
 What you know about this lead: ${JSON.stringify(c.leadProfile)}
-The lead just replied: "${lastBurstText}"${_burstNote}
+The lead just replied: "${lastBurstText}"${_burstNoteRouting}
 
 Pick the ONE option that matches how they answered:
 ${opts.map((o, i) => `${i}. WHEN ${o.condition} → "${o.text.slice(0, 110)}"`).join('\n')}
