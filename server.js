@@ -95,6 +95,11 @@ async function bootLoad() {
   try {
     const rows = await sb(`${SB_TABLE}?select=id,data&order=updated.desc`);
     db.conversations = (rows || []).filter(r => !String(r.id).startsWith('__')).map(r => r.data).filter(Boolean);
+    // one-time migration: old DM-only ladder used c.fuSent (0-5); the new paired ladder uses c.fuStep.
+    // carry progress over so in-flight leads don't reset to FU1 (anchor from their last setter message).
+    for (const c of db.conversations) {
+      if (c.fuStep == null && c.fuSent != null) { c.fuStep = c.fuSent; const l = [...(c.messages || [])].reverse().find(m => m.dir === 'out' && !m.mirror); if (l && c.fuAnchorT == null) c.fuAnchorT = l.t; delete c.fuSent; }
+    }
     console.log(`[db] loaded ${db.conversations.length} conversations from Supabase`);
   } catch (e) {
     console.error('[db] load failed, starting empty:', e.message);
