@@ -806,6 +806,13 @@ app.post('/manychat/inbound', async (req, res) => {
     c.name = b.name; // upgrade a nameless "Lead 1234" placeholder once a real name arrives
   }
   if (text) {
+    // DEDUPE (2026-12-01): we run TWO forwards — Default Reply + a "needs-reply tag added" automation (the latter
+    // catches replies swallowed while a contact is mid ManyChat-flow). Both can POST the SAME inbound. If the latest
+    // stored inbound has identical text within 60s, this is the duplicate → ACK empty, don't re-log or re-run the brain.
+    const _lastIn = [...c.messages].reverse().find(m => m.dir === 'in');
+    if (_lastIn && _lastIn.text === text && (Date.now() - _lastIn.t) < 60000) {
+      return res.json({ version: 'v2', content: { type: 'telegram', messages: [] } });
+    }
     c.messages.push({ dir: 'in', text, t: Date.now() });
     c.fuSent = 0; delete c.fuSuggestion; // lead re-engaged → reset the FU ladder (next quiet-spell starts fresh at FU1)
     // BRIDGE: match this text to a recent proxy text to link tgId <-> this convo
