@@ -29,6 +29,11 @@ const AUTONOMOUS_ALLOWED = false;
 // AUTO_SEND_ENABLED: lets the app AUTONOMOUSLY reply (Auto mode) with ZERO human. Requires BOTH the hard lock
 // above AND the env var. Default off, kept off.
 const AUTO_SEND_ENABLED = AUTONOMOUS_ALLOWED && (process.env.AUTO_SEND_ENABLED || '').toLowerCase() === 'on';
+// LIVE_V2_SIDS: which subscriber_ids get the suggestV2 state-machine brain (the one built/tested in the sim) instead of
+// the old freeform suggest(). Default = Michael's TG only (safe test gate). Set to '*' to roll out to ALL leads. CSV supported.
+const _v2sids = (process.env.LIVE_V2_SIDS || '1286533555').split(',').map(s => s.trim()).filter(Boolean);
+const LIVE_V2_ALL = _v2sids.includes('*');
+const LIVE_V2_SIDS = new Set(_v2sids);
 const MANYCHAT_TOKEN = process.env.MANYCHAT_TOKEN || '';        // Pro plan, Settings -> API
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY || '';  // reuse ours
 const MC_BASE = 'https://api.manychat.com';
@@ -69,7 +74,7 @@ async function dbUpsert(c) {
   await sb(`${SB_TABLE}?on_conflict=id`, {
     method: 'POST',
     headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
-    body: JSON.stringify(row),
+    body: JSON.stringify(row, (k, v) => v instanceof Set ? [...v] : v), // Sets (e.g. suggestV2's c.sent) → arrays so they survive the round-trip
   });
 }
 
@@ -373,7 +378,7 @@ async function suggestV2(c) {
   const { byId, outg } = _treeMaps(tree);
   const entry = _entryNode(tree);
   c.leadProfile = c.leadProfile || {};
-  c.sent = c.sent || new Set();      // node ids already sent — never repeat a block
+  c.sent = c.sent instanceof Set ? c.sent : new Set(Array.isArray(c.sent) ? c.sent : []); // node ids already sent — rehydrate from array (Supabase round-trip) or start fresh; never a bare {} (would crash .has)
   c.stayed = c.stayed || {};         // nodes we've already "stayed"/deflected on once
   c.addressed = c.addressed || {};   // topics already handled (price…) — don't re-explain, just acknowledge + advance
   c.pastGate = c.pastGate || false;  // once the Gate is reached, the script itself handles money → no standalone price deflection
@@ -381,6 +386,15 @@ async function suggestV2(c) {
   c.noProgress = c.noProgress || 0; // consecutive turns that didn't advance the node → feeds the stuck/looping hard-stopper (#14 guardrail)
   if (c.sent.has('gate')) c.pastGate = true; // timing-proof: once the Gate node has EVER been sent, we're post-gate on every later turn (covers stay/advance/chain edge cases)
   const firstMove = !c.messages.some(m => m.dir === 'out');
+  // HANDOVER / RELOAD RESUME: the convo already has setter messages but we have NO saved position (c.nodeId).
+  // This happens when the opening ran in ManyChat (only mirrored in as text) or c.nodeId was lost on a reload.
+  // Infer where we are from the LAST scripted setter message so we resume at that node instead of re-entering
+  // at the top (which re-offers the welcome-stage steps like the Welcome VN). No match → safe fallback to entry.
+  if (!firstMove && !c.nodeId) {
+    const lastOut = [...c.messages].reverse().find(m => m.dir === 'out' && m.text && !/^\s*[⚙🎙⚡]/u.test(m.text));
+    const resumeId = lastOut ? nearestNode(lastOut.text, tree.nodes) : null;
+    if (resumeId) { c.nodeId = resumeId; c.sent.add(resumeId); } // land on the node whose question the lead just answered
+  }
   let target = null, openerSwap = '', priceReply = '', brackets = {}, thought = '', stay = false, holding = '', preBookQuestion = false, preBookPrice = false, faq = null;
   const FAQS = await getFaqs(); // swappable DB (Supabase __faqs__) — see /api/faqs
   if (firstMove) {
@@ -787,7 +801,21 @@ app.post('/manychat/inbound', async (req, res) => {
     }
   }
   enrichEmail(c).catch(() => {}); // fire-and-forget: grab saved email on first contact
-  const s = text ? await suggest(c) : c.suggestion; // only re-suggest on real text
+  // BRAIN: suggestV2 (state machine) for gated sids, else the old freeform suggest(). V2 falls back to suggest() if it errors/empties — a convo never ends up with no suggestion.
+  let s;
+  if (text) {
+    const useV2 = LIVE_V2_ALL || LIVE_V2_SIDS.has(String(c.subscriber_id));
+    if (useV2) {
+      try {
+        const v2 = await suggestV2(c);
+        if (v2 && (v2.steps || []).length) {
+          s = v2;
+          s.text = s.text || (s.steps || []).filter(x => x.type === 'message').map(x => x.text).join('\n');
+          c.needsHuman = v2.handoff ? (v2.reason || 'uncertain') : null; // hard-stopper → flag for a human, don't auto-anything
+        } else s = await suggest(c); // V2 empty → old brain
+      } catch (e) { console.error('[v2] fell back to suggest():', e.message); s = await suggest(c); }
+    } else s = await suggest(c);
+  } else s = c.suggestion; // no new text → keep existing suggestion
   c.suggestion = s; c.tag = c.mode === 'auto' ? 'auto' : 'review'; touch(c);
 
   if (c.mode === 'auto' && AUTO_SEND_ENABLED) {
