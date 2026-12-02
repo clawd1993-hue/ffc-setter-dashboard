@@ -1045,7 +1045,7 @@ const FU_GAPS_H = [1, 24, 24, 24, 24]; // FU1 +1h, then 24h between every rung a
 const FU_EMAIL_RUNGS = 3; // rungs 1..3 are DM+email paired; 4,5 are DM-only break-ups
 function fuTags(c) {
   // outcome states pull a lead OUT of the FU sequence entirely (no nudges): booked a call / took the call / closed.
-  if (c.closed || c.callBooked || c.booked || c.ltfu) return ['replied'];
+  if (c.closed || c.callBooked || c.booked || c.ltfu || c.won) return ['replied'];
   const last = c.messages && c.messages.at(-1);
   if (!last) return ['review'];
   if (last.dir === 'in' || last.mirror) { // lead (or a bot-automation mirror) spoke last → a human must act
@@ -1076,7 +1076,7 @@ function fuAdvance(c, channel) {
 }
 app.get('/api/conversations', (_req, res) =>
   // display name = real GHL checkout name whenever we have it; TG name / "Lead 1234" is only a fallback
-  res.json(db.conversations.map(c => { const tags = fuTags(c); return { id: c.id, name: c.realName || c.name, handle: c.handle, channel: c.channel, avatarColor: c.avatarColor, mode: c.mode, tag: tags[0], tags, closed: !!c.closed, callBooked: !!c.callBooked, booked: !!c.booked, ltfu: !!c.ltfu, updated: c.updated, preview: (c.messages.at(-1) || {}).text || '' }; })));
+  res.json(db.conversations.map(c => { const tags = fuTags(c); return { id: c.id, name: c.realName || c.name, handle: c.handle, channel: c.channel, avatarColor: c.avatarColor, mode: c.mode, tag: tags[0], tags, closed: !!c.closed, callBooked: !!c.callBooked, booked: !!c.booked, ltfu: !!c.ltfu, won: !!c.won, updated: c.updated, preview: (c.messages.at(-1) || {}).text || '' }; })));
 
 app.get('/api/conversation/:id', async (req, res) => {
   const c = convo(req.params.id); if (!c) return res.status(404).json({ error: 'not found' });
@@ -1524,6 +1524,12 @@ app.post('/api/ltfu', (req, res) => {
   const { id, set } = req.body; const c = convo(id); if (!c) return res.status(404).json({ error: 'not found' });
   c.ltfu = set === false ? false : true; touch(c);
   res.json({ ok: true, ltfu: c.ltfu });
+});
+// mark a lead as CLOSED WON (sale closed) → out of the standard FU sequence, own bucket (pass {set:false} to undo)
+app.post('/api/won', (req, res) => {
+  const { id, set } = req.body; const c = convo(id); if (!c) return res.status(404).json({ error: 'not found' });
+  c.won = set === false ? false : true; touch(c);
+  res.json({ ok: true, won: c.won });
 });
 
 // hard-delete a conversation (test cleanup) — removes from memory + Supabase + unlinks tgId

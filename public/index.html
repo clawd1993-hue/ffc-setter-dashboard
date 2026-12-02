@@ -35,6 +35,12 @@
   .btn.ltfu-confirm:hover{background:#56307F;}
   .tab.ltfutab{color:#6B3FA0;}
   .tab.ltfutab.on{background:#6B3FA0;color:#fff;}
+  .won-lead{background:#fff;border:1px solid #BBE3C2;color:#15803D;margin-left:12px;padding:6px 12px;}
+  .won-lead:hover{background:#EBF8EF;}
+  .btn.won-confirm{background:#15803D;color:#fff;}
+  .btn.won-confirm:hover{background:#116430;}
+  .tab.wontab{color:#15803D;}
+  .tab.wontab.on{background:#15803D;color:#fff;}
   .tab.bookedcalltab{color:#2456C6;}
   .tab.bookedcalltab.on{background:#2456C6;color:#fff;}
   .btn.booked-confirm{background:#1E7A46;color:#fff;}
@@ -200,7 +206,7 @@
     .panelbtn{display:flex;align-items:center;margin-left:auto;}
     .thread-head{flex-wrap:wrap;gap:8px;padding:10px 12px;min-height:0;}
     .mode-toggle{display:none;}
-    .book-lead,.booked-lead,.ltfu-lead,.close-lead,.reopen-lead{margin-left:0;flex:1 1 auto;text-align:center;}
+    .book-lead,.booked-lead,.ltfu-lead,.won-lead,.close-lead,.reopen-lead{margin-left:0;flex:1 1 auto;text-align:center;}
     .msgs{padding:16px 12px;}
     .bubble{max-width:82%;}
     .compose{padding:12px 12px calc(12px + env(safe-area-inset-bottom));}
@@ -304,6 +310,17 @@
     </div>
   </div>
 
+  <div class="modal-overlay" id="wonModal">
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-head">Mark Closed Won?</div>
+      <div class="modal-sub">Are you sure you want to mark <b id="won-name">this lead</b> as <b>Closed Won</b> (sale closed)? They'll be pulled out of the follow-up sequence and moved to the <b>Closed Won</b> list. You can undo anytime.</div>
+      <div class="modal-foot">
+        <button class="btn ghost" onclick="closeWonModal()">Cancel</button>
+        <button class="btn won-confirm" onclick="confirmWon()">💰 Closed Won</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-overlay" id="flowModal">
     <div class="modal" role="dialog" aria-modal="true">
       <div class="modal-head">⚡ Fire automation?</div>
@@ -318,7 +335,7 @@
 <script>
 let LIST=[], CUR=null, FILTER='', TAB='all';
 const TABS=[['all','All'],['review','Needs review'],['replied','Replied'],
-  ['fu1','FU1'],['fu2','FU2'],['fu3','FU3'],['fu4','FU4'],['fu5','FU5'],['cold','🥶 Cold'],['ltfu','🕰️ LTFU'],['booked','📅 Call Booked'],['callbooked','📞 Call Taken'],['closed','Closed']];
+  ['fu1','FU1'],['fu2','FU2'],['fu3','FU3'],['fu4','FU4'],['fu5','FU5'],['cold','🥶 Cold'],['ltfu','🕰️ LTFU'],['booked','📅 Call Booked'],['callbooked','📞 Call Taken'],['won','💰 Closed Won'],['closed','Closed']];
 const tagOf=c=>(c.tags&&c.tags[0])||c.tag||'review';
 const tagsOf=c=>c.tags||[tagOf(c)];
 function setTab(t){TAB=t;loadList();}
@@ -328,7 +345,7 @@ const ago=t=>{const s=(Date.now()-t)/1000;if(s<60)return'now';if(s<3600)return M
 async function loadList(){
   LIST=await (await fetch('/api/conversations')).json();
   LIST.sort((a,b)=>b.updated-a.updated);
-  const active=LIST.filter(c=>!c.closed&&!c.callBooked&&!c.booked&&!c.ltfu&&tagOf(c)!=='cold');
+  const active=LIST.filter(c=>!c.closed&&!c.callBooked&&!c.booked&&!c.ltfu&&!c.won&&tagOf(c)!=='cold');
   document.getElementById('count').textContent=active.length;
   const q=FILTER.toLowerCase();
   // render filter tabs with live counts (closed + call-booked + cold leads pulled out of the active tabs)
@@ -337,13 +354,14 @@ async function loadList(){
   counts.callbooked=LIST.filter(c=>c.callBooked&&!c.closed).length;
   counts.booked=LIST.filter(c=>c.booked&&!c.closed&&!c.callBooked).length;
   counts.ltfu=LIST.filter(c=>c.ltfu&&!c.closed&&!c.callBooked&&!c.booked).length;
-  counts.cold=LIST.filter(c=>tagOf(c)==='cold'&&!c.closed&&!c.callBooked&&!c.booked&&!c.ltfu).length;
+  counts.won=LIST.filter(c=>c.won&&!c.closed&&!c.callBooked&&!c.booked&&!c.ltfu).length;
+  counts.cold=LIST.filter(c=>tagOf(c)==='cold'&&!c.closed&&!c.callBooked&&!c.booked&&!c.ltfu&&!c.won).length;
   document.getElementById('tabs').innerHTML=TABS.map(([k,lbl])=>{
     const n=k==='all'?active.length:(counts[k]||0);
-    const cls=k==='closed'?' closedtab':(k==='callbooked'?' bookedtab':(k==='booked'?' bookedcalltab':(k==='ltfu'?' ltfutab':(k==='cold'?' coldtab':(k.startsWith('fue')?' email':'')))));
+    const cls=k==='closed'?' closedtab':(k==='callbooked'?' bookedtab':(k==='booked'?' bookedcalltab':(k==='ltfu'?' ltfutab':(k==='won'?' wontab':(k==='cold'?' coldtab':(k.startsWith('fue')?' email':''))))));
     return `<div class="tab${cls} ${TAB===k?'on':''}" onclick="setTab('${k}')">${lbl}<span class="cnt">${n}</span></div>`;
   }).join('');
-  const matchTab=c=>TAB==='closed'?c.closed:TAB==='callbooked'?(c.callBooked&&!c.closed):TAB==='booked'?(c.booked&&!c.closed&&!c.callBooked):TAB==='ltfu'?(c.ltfu&&!c.closed&&!c.callBooked&&!c.booked):TAB==='cold'?(tagOf(c)==='cold'&&!c.closed&&!c.callBooked&&!c.booked&&!c.ltfu):(!c.closed&&!c.callBooked&&!c.booked&&!c.ltfu&&tagOf(c)!=='cold'&&(TAB==='all'||tagsOf(c).includes(TAB)));
+  const matchTab=c=>TAB==='closed'?c.closed:TAB==='callbooked'?(c.callBooked&&!c.closed):TAB==='booked'?(c.booked&&!c.closed&&!c.callBooked):TAB==='ltfu'?(c.ltfu&&!c.closed&&!c.callBooked&&!c.booked):TAB==='won'?(c.won&&!c.closed&&!c.callBooked&&!c.booked&&!c.ltfu):TAB==='cold'?(tagOf(c)==='cold'&&!c.closed&&!c.callBooked&&!c.booked&&!c.ltfu&&!c.won):(!c.closed&&!c.callBooked&&!c.booked&&!c.ltfu&&!c.won&&tagOf(c)!=='cold'&&(TAB==='all'||tagsOf(c).includes(TAB)));
   document.getElementById('convos').innerHTML=LIST.filter(c=>matchTab(c)&&(!q||(c.name+c.preview).toLowerCase().includes(q))).map(c=>`
     <div class="convo ${c.id===CUR?'active':''}" onclick="open_('${c.id}')">
       <div class="avatar" style="background:${c.avatarColor}">${esc((c.name||'?').split(' ').map(w=>w[0]).join('').slice(0,2))}</div>
@@ -399,9 +417,12 @@ async function open_(id,keepDraft){
         ?`<button class="btn reopen-lead" onclick="unbookCall('${c.id}')" title="Move back to the active inbox">↩︎ Undo Call Booked</button>`
         :c.ltfu
         ?`<button class="btn reopen-lead" onclick="unLtfu('${c.id}')" title="Move back to the active inbox">↩︎ Undo LTFU</button>`
+        :c.won
+        ?`<button class="btn reopen-lead" onclick="unWon('${c.id}')" title="Move back to the active inbox">↩︎ Undo Closed Won</button>`
         :`<button class="btn book-lead" onclick="askBookCall('${c.id}','${esc(c.realName||c.name).replace(/'/g,"\\'")}')">📅 Call Booked</button>
           <button class="btn booked-lead" onclick="askCallBooked('${c.id}','${esc(c.realName||c.name).replace(/'/g,"\\'")}')">📞 Call Taken</button>
           <button class="btn ltfu-lead" onclick="askLtfu('${c.id}','${esc(c.realName||c.name).replace(/'/g,"\\'")}')">🕰️ LTFU</button>
+          <button class="btn won-lead" onclick="askWon('${c.id}','${esc(c.realName||c.name).replace(/'/g,"\\'")}')">💰 Closed Won</button>
           <button class="btn close-lead" onclick="askCloseLead('${c.id}','${esc(c.realName||c.name).replace(/'/g,"\\'")}')">Close Lead</button>`}
       <div class="mode-toggle" title="Goal: full auto mode (locked for now)">Mode:
         <div class="switch disabled">
@@ -648,16 +669,36 @@ async function unLtfu(id){
   await fetch('/api/ltfu',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,set:false})});
   open_(id);
 }
+// Closed Won (sale closed) — pulls the lead out of the standard FU sequence
+let WON_ID=null;
+function askWon(id,name){
+  WON_ID=id;
+  document.getElementById('won-name').textContent=name||'this lead';
+  document.getElementById('wonModal').classList.add('show');
+}
+function closeWonModal(){document.getElementById('wonModal').classList.remove('show');WON_ID=null;}
+async function confirmWon(){
+  if(!WON_ID)return;
+  const id=WON_ID;
+  await fetch('/api/won',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,set:true})});
+  closeWonModal(); CUR=null;
+  document.getElementById('thread').innerHTML='<div class="empty">Moved to Closed Won 💰</div>'; loadList();
+}
+async function unWon(id){
+  await fetch('/api/won',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,set:false})});
+  open_(id);
+}
 document.getElementById('bookedModal').addEventListener('click',e=>{if(e.target.id==='bookedModal')closeBookedModal();});
 document.getElementById('bookCallModal').addEventListener('click',e=>{if(e.target.id==='bookCallModal')closeBookCallModal();});
 document.getElementById('ltfuModal').addEventListener('click',e=>{if(e.target.id==='ltfuModal')closeLtfuModal();});
+document.getElementById('wonModal').addEventListener('click',e=>{if(e.target.id==='wonModal')closeWonModal();});
 document.getElementById('closeModal').addEventListener('click',e=>{if(e.target.id==='closeModal')closeCloseModal();});
 document.getElementById('flowModal').addEventListener('click',e=>{if(e.target.id==='flowModal')closeFlowModal();});
 
 // close modal on overlay click or Escape
 document.getElementById('savedModal').addEventListener('click',e=>{if(e.target.id==='savedModal')closeSavedModal();});
 document.addEventListener('keydown',e=>{
-  if(e.key==='Escape'){closeSavedModal();closeBmModal();closeCloseModal();closeBookedModal();closeBookCallModal();closeLtfuModal();closeFlowModal();}
+  if(e.key==='Escape'){closeSavedModal();closeBmModal();closeCloseModal();closeBookedModal();closeBookCallModal();closeLtfuModal();closeWonModal();closeFlowModal();}
   if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)&&document.getElementById('savedModal').classList.contains('show'))submitSavedModal();
   if(e.key==='Enter'&&document.getElementById('bmModal').classList.contains('show')){e.preventDefault();submitBmModal();}
 });
