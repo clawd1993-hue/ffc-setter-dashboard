@@ -268,11 +268,11 @@
 
   <div class="modal-overlay" id="closeModal">
     <div class="modal" role="dialog" aria-modal="true">
-      <div class="modal-head">Close this lead?</div>
-      <div class="modal-sub">Are you sure you want to close <b id="close-name">this lead</b>? They'll be moved to the <b>Closed</b> list. You can reopen them anytime.</div>
+      <div class="modal-head">Mark lead as Dead?</div>
+      <div class="modal-sub">Are you sure you want to mark <b id="close-name">this lead</b> as <b>Dead</b>? They'll be moved to the <b>Dead</b> list. You can reopen them anytime.</div>
       <div class="modal-foot">
         <button class="btn ghost" onclick="closeCloseModal()">Cancel</button>
-        <button class="btn danger" onclick="confirmCloseLead()">Close Lead</button>
+        <button class="btn danger" onclick="confirmCloseLead()">💀 Dead Lead</button>
       </div>
     </div>
   </div>
@@ -423,7 +423,7 @@ async function open_(id,keepDraft){
           <button class="btn booked-lead" onclick="askCallBooked('${c.id}','${esc(c.realName||c.name).replace(/'/g,"\\'")}')">📞 Call Taken</button>
           <button class="btn ltfu-lead" onclick="askLtfu('${c.id}','${esc(c.realName||c.name).replace(/'/g,"\\'")}')">🕰️ LTFU</button>
           <button class="btn won-lead" onclick="askWon('${c.id}','${esc(c.realName||c.name).replace(/'/g,"\\'")}')">💰 Closed Won</button>
-          <button class="btn close-lead" onclick="askCloseLead('${c.id}','${esc(c.realName||c.name).replace(/'/g,"\\'")}')">Close Lead</button>`}
+          <button class="btn close-lead" onclick="askCloseLead('${c.id}','${esc(c.realName||c.name).replace(/'/g,"\\'")}')">💀 Dead Lead</button>`}
       <div class="mode-toggle" title="Goal: full auto mode (locked for now)">Mode:
         <div class="switch disabled">
           <div class="${c.mode==='approve'?'on':''}">Approve</div>
@@ -604,7 +604,7 @@ async function confirmCloseLead(){
   const id=CLOSE_ID;
   await fetch('/api/close',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,closed:true})});
   closeCloseModal(); CUR=null;
-  document.getElementById('thread').innerHTML='<div class="empty">Lead closed — moved to the Closed list</div>';
+  document.getElementById('thread').innerHTML='<div class="empty">Marked Dead — moved to the Dead list 💀</div>';
   loadList();
 }
 async function reopenLead(id){
