@@ -174,6 +174,12 @@
   .bm .del:hover{color:#D93025;}
   .bm-add{width:100%;border:1px dashed var(--line);background:#fff;color:var(--blue);border-radius:10px;padding:9px;font-size:13px;font-weight:600;cursor:pointer;margin-top:4px;}
   .bm-add:hover{background:var(--blue-soft);}
+  .notes-bm{cursor:pointer;background:#F3F8FF;border-color:#CDE3FF;color:#1a56c4;margin-bottom:14px;}
+  .notes-bm:hover{background:#E7F0FF;border-color:#A9C7FF;}
+  .notes-modal{width:min(680px,94vw);}
+  .notes-status{font-size:11px;font-weight:600;color:var(--muted);margin-left:8px;}
+  .notes-area{width:100%;min-height:52vh;max-height:70vh;resize:vertical;padding:14px;border:1px solid var(--line);border-radius:12px;font-size:14px;line-height:1.55;font-family:inherit;outline:none;background:var(--bg);}
+  .notes-area:focus{border-color:var(--blue);background:#fff;box-shadow:0 0 0 3px var(--blue-soft);}
   /* --- on-theme modal --- */
   .modal-overlay{display:none;position:fixed;inset:0;background:rgba(28,30,33,.45);z-index:100;align-items:center;justify-content:center;}
   .modal-overlay.show{display:flex;}
@@ -262,6 +268,18 @@
       <div class="modal-foot">
         <button class="btn ghost" onclick="closeBmModal()">Cancel</button>
         <button class="btn send" onclick="submitBmModal()">Save</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="notesModal">
+    <div class="modal notes-modal" role="dialog" aria-modal="true">
+      <div class="modal-head">📝 Shared Notes <span id="notes-status" class="notes-status"></span></div>
+      <div class="modal-body">
+        <textarea id="notes-text" class="notes-area" oninput="notesInput()" placeholder="Drop notes, reminders, links, anything… auto-saves + shared with every setter."></textarea>
+      </div>
+      <div class="modal-foot">
+        <button class="btn ghost" onclick="closeNotesModal()">Close</button>
       </div>
     </div>
   </div>
@@ -692,13 +710,14 @@ document.getElementById('bookedModal').addEventListener('click',e=>{if(e.target.
 document.getElementById('bookCallModal').addEventListener('click',e=>{if(e.target.id==='bookCallModal')closeBookCallModal();});
 document.getElementById('ltfuModal').addEventListener('click',e=>{if(e.target.id==='ltfuModal')closeLtfuModal();});
 document.getElementById('wonModal').addEventListener('click',e=>{if(e.target.id==='wonModal')closeWonModal();});
+document.getElementById('notesModal').addEventListener('click',e=>{if(e.target.id==='notesModal')closeNotesModal();});
 document.getElementById('closeModal').addEventListener('click',e=>{if(e.target.id==='closeModal')closeCloseModal();});
 document.getElementById('flowModal').addEventListener('click',e=>{if(e.target.id==='flowModal')closeFlowModal();});
 
 // close modal on overlay click or Escape
 document.getElementById('savedModal').addEventListener('click',e=>{if(e.target.id==='savedModal')closeSavedModal();});
 document.addEventListener('keydown',e=>{
-  if(e.key==='Escape'){closeSavedModal();closeBmModal();closeCloseModal();closeBookedModal();closeBookCallModal();closeLtfuModal();closeWonModal();closeFlowModal();}
+  if(e.key==='Escape'){closeSavedModal();closeBmModal();closeCloseModal();closeBookedModal();closeBookCallModal();closeLtfuModal();closeWonModal();closeNotesModal();closeFlowModal();}
   if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)&&document.getElementById('savedModal').classList.contains('show'))submitSavedModal();
   if(e.key==='Enter'&&document.getElementById('bmModal').classList.contains('show')){e.preventDefault();submitBmModal();}
 });
@@ -781,12 +800,34 @@ function favIcon(u){
 async function renderBookmarks(){
   const p=document.getElementById('panel'); if(!p)return;
   let bm=[]; try{ bm=await (await fetch('/api/bookmarks')).json(); }catch(e){}
-  p.innerHTML='<h4 style="margin-top:0">🔖 Bookmarks</h4>'+
+  p.innerHTML='<h4 style="margin-top:0">📝 Scratchpad</h4>'+
+    '<div class="bm notes-bm" onclick="openNotes()"><span class="ico">📝</span><span class="lbl">Open Notes</span></div>'+
+    '<h4>🔖 Bookmarks</h4>'+
     (bm.length?bm.map(b=>`<a class="bm" href="${esc(b.url)}" target="_blank" rel="noopener">
         <img class="ico" src="${favIcon(b.url)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ico',textContent:'🔗'}))"><span class="lbl">${esc(b.label)}</span>
         <span class="del" title="Remove" onclick="event.preventDefault();event.stopPropagation();delBookmark(${b.id})">✕</span>
       </a>`).join(''):'<div style="color:var(--muted);font-size:12px;margin-bottom:8px">No bookmarks yet</div>')+
     '<button class="bm-add" onclick="addBookmark()">+ Add bookmark</button>';
+}
+// ---- shared Notes (persistent, auto-saving, last-write-wins) ----
+let _notesTimer=null;
+function setNotesStatus(s){const el=document.getElementById('notes-status');if(el)el.textContent=s;}
+async function openNotes(){
+  document.body.classList.remove('panel-open'); // close the mobile drawer if open
+  document.getElementById('notesModal').classList.add('show');
+  const ta=document.getElementById('notes-text');
+  setNotesStatus('· loading…');
+  try{const n=await (await fetch('/api/notes')).json(); ta.value=n.text||''; setNotesStatus('· saved ✓');}
+  catch(e){setNotesStatus('· offline');}
+  ta.focus();
+}
+function closeNotesModal(){const m=document.getElementById('notesModal');if(!m.classList.contains('show'))return;clearTimeout(_notesTimer);saveNotes();m.classList.remove('show');}
+function notesInput(){setNotesStatus('· saving…');clearTimeout(_notesTimer);_notesTimer=setTimeout(saveNotes,700);}
+async function saveNotes(){
+  const ta=document.getElementById('notes-text'); if(!ta)return;
+  try{const r=await fetch('/api/notes',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:ta.value})});
+    setNotesStatus(r.ok?'· saved ✓':'· ⚠️ not saved');}
+  catch(e){setNotesStatus('· ⚠️ not saved');}
 }
 function addBookmark(){
   document.getElementById('bm-label').value='';

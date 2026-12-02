@@ -1264,6 +1264,22 @@ let simTreeMem = null;
 app.get('/api/sim-tree', async (_req, res) => { res.set('Cache-Control', 'no-store'); res.json({ tree: await getSpecial(SIM_TREE_ID, simTreeMem) || null }); });
 app.post('/api/sim-tree', async (req, res) => { if ((req.body && req.body.editpw) !== WHITEBOARD_EDIT_PW) return res.status(403).json({ error: 'locked', note: 'whiteboard is edit-locked' }); const tree = req.body && req.body.tree; if (!tree || typeof tree !== 'object') return res.status(400).json({ error: 'no tree' }); simTreeMem = tree; res.json(await putSpecial(SIM_TREE_ID, '(sim tree)', tree)); });
 
+// ===== SHARED NOTES — one persistent, auto-saving scratchpad all setters share (Google-doc style, last-write-wins) =====
+const NOTES_ID = '__notes__';
+let notesMem = null;
+app.get('/api/notes', async (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const n = await getSpecial(NOTES_ID, notesMem);
+  res.json({ text: (n && n.text) || '', updated: (n && n.updated) || 0 });
+});
+app.post('/api/notes', async (req, res) => {
+  const text = (req.body && typeof req.body.text === 'string') ? req.body.text : null;
+  if (text == null) return res.status(400).json({ error: 'no text' });
+  const payload = { text, updated: Date.now() };
+  notesMem = payload;
+  res.json(await putSpecial(NOTES_ID, '(notes)', payload));
+});
+
 // ===== FAQ DATABASE (swappable) — one Supabase row, replace the whole thing with one POST (no code change, no redeploy) =====
 const FAQS_ID = '__faqs__';
 let faqsMem = null, _faqsCache = { list: null, at: 0 };
