@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
 <title>FFC Setter — Inbox</title>
 <style>
   :root{--blue:#0084FF;--blue-soft:#E7F3FF;--bg:#F5F6F8;--line:#E4E6EB;--text:#1C1E21;--muted:#65676B;--green:#31A24C;--amber:#F5A623;}
@@ -175,6 +175,33 @@
   .modal-body textarea:focus,.modal-body input:focus{border-color:var(--blue);background:#fff;box-shadow:0 0 0 3px var(--blue-soft);}
   .modal-foot{padding:14px 22px 18px;display:flex;justify-content:flex-end;gap:10px;}
   .modal-foot .btn{padding:9px 18px;border-radius:20px;}
+  /* mobile-only header controls (hidden on desktop) */
+  .backbtn,.panelbtn{display:none;background:none;border:none;font-size:22px;line-height:1;cursor:pointer;color:var(--text);padding:4px 6px;}
+  #panelBackdrop{display:none;}
+  /* ---------------- MOBILE (single-pane view-switch) ---------------- */
+  @media (max-width:768px){
+    body{height:100dvh;}
+    .list{width:100vw;flex:0 0 100vw;height:100dvh;}
+    body.thread-open .list{display:none;}
+    .thread{display:none;width:100vw;height:100dvh;}
+    body.thread-open .thread{display:flex;}
+    .backbtn{display:flex;align-items:center;}
+    .panelbtn{display:flex;align-items:center;margin-left:auto;}
+    .thread-head{flex-wrap:wrap;gap:8px;padding:10px 12px;min-height:0;}
+    .mode-toggle{display:none;}
+    .book-lead,.booked-lead,.close-lead,.reopen-lead{margin-left:0;flex:1 1 auto;text-align:center;}
+    .msgs{padding:16px 12px;}
+    .bubble{max-width:82%;}
+    .compose{padding:12px 12px calc(12px + env(safe-area-inset-bottom));}
+    .emailbox{margin:0 12px 10px;}
+    .panel{position:fixed;top:0;right:0;height:100dvh;width:min(300px,85vw);z-index:95;transform:translateX(100%);transition:transform .22s ease;box-shadow:-8px 0 24px rgba(0,0,0,.12);}
+    body.panel-open .panel{transform:none;}
+    #panelBackdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:94;}
+    body.panel-open #panelBackdrop{display:block;}
+    /* kill iOS input auto-zoom (<16px triggers it) */
+    .inputwrap textarea,.email-in,.email-body,.inputrow input,.modal-body textarea,.modal-body input,.search input,.email-tpl{font-size:16px;}
+    .modal{width:min(440px,94vw);}
+  }
 </style>
 </head>
 <body>
@@ -188,6 +215,7 @@
   <div class="thread" id="thread"><div class="empty">Select a conversation</div></div>
 
   <div class="panel" id="panel"></div>
+  <div id="panelBackdrop" onclick="togglePanel(false)"></div>
 
   <div class="modal-overlay" id="savedModal">
     <div class="modal" role="dialog" aria-modal="true">
@@ -314,8 +342,11 @@ function sigOf(c){
   const fu=c.fuSuggestion?((c.fuSuggestion.text||'').length+(c.fuSuggestion.pending?'P':'')):0;
   return base+'/'+sug+'/'+fu;
 }
+function backToList(){document.body.classList.remove('thread-open','panel-open');CUR=null;loadList();}
+function togglePanel(force){const open=force===undefined?!document.body.classList.contains('panel-open'):force;document.body.classList.toggle('panel-open',open);}
 async function open_(id,keepDraft){
   CUR=id;
+  if(!keepDraft)document.body.classList.add('thread-open');
   // preserve whatever the human is typing across the 5s auto-refresh
   const prevEl=document.getElementById('reply');
   const draft=keepDraft&&prevEl?prevEl.value:'';
@@ -330,11 +361,13 @@ async function open_(id,keepDraft){
   const sug=c.suggestion;
   document.getElementById('thread').innerHTML=`
     <div class="thread-head">
+      <button class="backbtn" onclick="backToList()" title="Back to inbox">←</button>
       <div class="avatar" style="background:${c.avatarColor};width:38px;height:38px;flex:0 0 38px;font-size:14px;">${esc(((c.realName||c.name)||'?').split(' ').map(w=>w[0]).join('').slice(0,2))}</div>
       <div>
         <div class="name">${esc(c.realName||c.name)}</div>
         <div class="sub">${c.email?'✉️ '+esc(c.email):esc(c.channel)}</div>
       </div>
+      <button class="panelbtn" onclick="togglePanel(true)" title="Lead details & bookmarks">🔖</button>
       ${c.closed
         ?`<button class="btn reopen-lead" onclick="reopenLead('${c.id}')" title="Move back to the active inbox">↩︎ Reopen</button>`
         :c.callBooked
