@@ -33,6 +33,8 @@
   .tab.bookedcalltab.on{background:#2456C6;color:#fff;}
   .btn.booked-confirm{background:#1E7A46;color:#fff;}
   .btn.booked-confirm:hover{background:#176137;}
+  .btn.book-confirm{background:#2456C6;color:#fff;}
+  .btn.book-confirm:hover{background:#1C459E;}
   .tab.bookedtab{color:#1E7A46;}
   .tab.bookedtab.on{background:#1E7A46;color:#fff;}
   .reopen-lead{background:#fff;border:1px solid var(--line);color:var(--muted);margin-left:12px;padding:6px 12px;}
@@ -241,6 +243,17 @@
     </div>
   </div>
 
+  <div class="modal-overlay" id="bookCallModal">
+    <div class="modal" role="dialog" aria-modal="true">
+      <div class="modal-head">Mark Call Booked?</div>
+      <div class="modal-sub">Are you sure you want to mark <b id="bookcall-name">this lead</b> as <b>Call Booked</b>? They'll be pulled out of the follow-up sequence and moved to the <b>Call Booked</b> list. You can undo anytime.</div>
+      <div class="modal-foot">
+        <button class="btn ghost" onclick="closeBookCallModal()">Cancel</button>
+        <button class="btn book-confirm" onclick="confirmBookCall()">📅 Call Booked</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal-overlay" id="flowModal">
     <div class="modal" role="dialog" aria-modal="true">
       <div class="modal-head">⚡ Fire automation?</div>
@@ -328,7 +341,7 @@ async function open_(id,keepDraft){
         ?`<button class="btn reopen-lead" onclick="unbookLead('${c.id}')" title="Move back to the active inbox">↩︎ Undo Call Taken</button>`
         :c.booked
         ?`<button class="btn reopen-lead" onclick="unbookCall('${c.id}')" title="Move back to the active inbox">↩︎ Undo Call Booked</button>`
-        :`<button class="btn book-lead" onclick="bookCall('${c.id}')">📅 Call Booked</button>
+        :`<button class="btn book-lead" onclick="askBookCall('${c.id}','${esc(c.realName||c.name).replace(/'/g,"\\'")}')">📅 Call Booked</button>
           <button class="btn booked-lead" onclick="askCallBooked('${c.id}','${esc(c.realName||c.name).replace(/'/g,"\\'")}')">📞 Call Taken</button>
           <button class="btn close-lead" onclick="askCloseLead('${c.id}','${esc(c.realName||c.name).replace(/'/g,"\\'")}')">Close Lead</button>`}
       <div class="mode-toggle" title="Goal: full auto mode (locked for now)">Mode:
@@ -539,22 +552,33 @@ async function unbookLead(id){
   open_(id);
 }
 // Call Booked (awaiting the call) — pulls the lead out of the FU sequence
-async function bookCall(id){
+let BOOKCALL_ID=null;
+function askBookCall(id,name){
+  BOOKCALL_ID=id;
+  document.getElementById('bookcall-name').textContent=name||'this lead';
+  document.getElementById('bookCallModal').classList.add('show');
+}
+function closeBookCallModal(){document.getElementById('bookCallModal').classList.remove('show');BOOKCALL_ID=null;}
+async function confirmBookCall(){
+  if(!BOOKCALL_ID)return;
+  const id=BOOKCALL_ID;
   await fetch('/api/book-call',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,set:true})});
-  CUR=null; document.getElementById('thread').innerHTML='<div class="empty">Moved to Call Booked 📅</div>'; loadList();
+  closeBookCallModal(); CUR=null;
+  document.getElementById('thread').innerHTML='<div class="empty">Moved to Call Booked 📅</div>'; loadList();
 }
 async function unbookCall(id){
   await fetch('/api/book-call',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,set:false})});
   open_(id);
 }
 document.getElementById('bookedModal').addEventListener('click',e=>{if(e.target.id==='bookedModal')closeBookedModal();});
+document.getElementById('bookCallModal').addEventListener('click',e=>{if(e.target.id==='bookCallModal')closeBookCallModal();});
 document.getElementById('closeModal').addEventListener('click',e=>{if(e.target.id==='closeModal')closeCloseModal();});
 document.getElementById('flowModal').addEventListener('click',e=>{if(e.target.id==='flowModal')closeFlowModal();});
 
 // close modal on overlay click or Escape
 document.getElementById('savedModal').addEventListener('click',e=>{if(e.target.id==='savedModal')closeSavedModal();});
 document.addEventListener('keydown',e=>{
-  if(e.key==='Escape'){closeSavedModal();closeBmModal();closeCloseModal();closeBookedModal();closeFlowModal();}
+  if(e.key==='Escape'){closeSavedModal();closeBmModal();closeCloseModal();closeBookedModal();closeBookCallModal();closeFlowModal();}
   if(e.key==='Enter'&&(e.metaKey||e.ctrlKey)&&document.getElementById('savedModal').classList.contains('show'))submitSavedModal();
   if(e.key==='Enter'&&document.getElementById('bmModal').classList.contains('show')){e.preventDefault();submitBmModal();}
 });
