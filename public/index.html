@@ -180,7 +180,12 @@
   #panelBackdrop{display:none;}
   /* ---------------- MOBILE (single-pane view-switch) ---------------- */
   @media (max-width:768px){
+    html,body{overflow-x:hidden;}
     body{height:100dvh;}
+    .inputrow{gap:6px;}
+    .inputwrap{min-width:0;}
+    .inputrow textarea,.inputrow input{min-width:0;}
+    .auto-btn,.canned-btn,.email-btn{padding:8px 9px;}
     .list{width:100vw;flex:0 0 100vw;height:100dvh;}
     body.thread-open .list{display:none;}
     .thread{display:none;width:100vw;height:100dvh;}
