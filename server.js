@@ -907,6 +907,28 @@ app.get('/api/debug/inbound', (req, res) => {
   res.json(RAW_INBOUND);
 });
 
+// 🔔 Telegram ping → setter group when a lead needs review. Keeps the web app as-is;
+// setters just get a native push on an app they already have. Deep-links back to the lead.
+// Secrets live as Render env vars (never in code); if unset, this no-ops silently.
+const SETTER_TG_BOT = process.env.SETTER_TG_BOT_TOKEN || '';
+const SETTER_TG_CHAT = process.env.SETTER_TG_CHAT_ID || '';
+const SETTER_APP_URL = process.env.APP_URL || 'https://ffc-setter-dashboard.onrender.com';
+const PING_COOLDOWN_MS = 150000; // don't re-ping the same lead within 2.5 min (burst messages)
+async function notifyNeedsReview(c, preview) {
+  if (!SETTER_TG_BOT || !SETTER_TG_CHAT) return;
+  if (c._lastPingT && Date.now() - c._lastPingT < PING_COOLDOWN_MS) return;
+  c._lastPingT = Date.now();
+  const name = c.realName || c.name || 'Lead';
+  const snip = (preview || '').replace(/\s+/g, ' ').slice(0, 160);
+  const txt = `🔔 Needs review — ${name}\n"${snip}"\n→ ${SETTER_APP_URL}/?lead=${encodeURIComponent(c.id)}`;
+  try {
+    await fetch(`https://api.telegram.org/bot${SETTER_TG_BOT}/sendMessage`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: SETTER_TG_CHAT, text: txt, disable_web_page_preview: true })
+    });
+  } catch (e) { console.error('[setter-ping]', e.message); }
+}
+
 // 1) ManyChat External Request lands here on every inbound message
 app.post('/manychat/inbound', async (req, res) => {
   // ManyChat passes subscriber fields; accept many possible shapes/keys
@@ -933,6 +955,7 @@ app.post('/manychat/inbound', async (req, res) => {
       return res.json({ version: 'v2', content: { type: 'telegram', messages: [] } });
     }
     c.messages.push({ dir: 'in', text, t: Date.now() });
+    notifyNeedsReview(c, text); // 🔔 fire-and-forget setter push (no-ops if env unset)
     c.fuStep = 0; c.fuDm = false; c.fuEm = false; delete c.fuAnchorT; delete c.fuSuggestion; delete c.emailFuSuggestion; // lead re-engaged → reset the paired FU ladder (re-anchors when the setter next replies)
     // BRIDGE: match this text to a recent proxy text to link tgId <-> this convo
     if (!c.tgId) {

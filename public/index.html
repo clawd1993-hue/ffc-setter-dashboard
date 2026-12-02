@@ -815,7 +815,13 @@ document.addEventListener('click',e=>{
   ['flowmenu','cannedmenu','emojimenu'].forEach(id=>{const m=document.getElementById(id);if(m)m.style.display='none';});
 });
 renderBookmarks();
-loadList(); setInterval(()=>{loadList(); if(CUR)open_(CUR,true);},3000);
+// deep-link: a Telegram "needs review" ping opens /?lead=<id> → jump straight into that lead
+(async()=>{
+  await loadList();
+  const lead=new URLSearchParams(location.search).get('lead');
+  if(lead){ open_(lead); history.replaceState(null,'',location.pathname); }
+})();
+setInterval(()=>{loadList(); if(CUR)open_(CUR,true);},3000);
 </script>
 </body>
 </html>
