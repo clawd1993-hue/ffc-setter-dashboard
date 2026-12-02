@@ -335,7 +335,7 @@
 <script>
 let LIST=[], CUR=null, FILTER='', TAB='all';
 const TABS=[['all','All'],['review','Needs review'],['replied','Replied'],
-  ['fu1','FU1'],['fu2','FU2'],['fu3','FU3'],['fu4','FU4'],['fu5','FU5'],['cold','🥶 Cold'],['ltfu','🕰️ LTFU'],['booked','📅 Call Booked'],['callbooked','📞 Call Taken'],['won','💰 Closed Won'],['closed','Closed']];
+  ['fu1','FU1'],['fu2','FU2'],['fu3','FU3'],['fu4','FU4'],['fu5','FU5'],['cold','🥶 Cold'],['ltfu','🕰️ LTFU'],['booked','📅 Call Booked'],['callbooked','📞 Call Taken'],['won','💰 Closed Won'],['closed','💀 Dead']];
 const tagOf=c=>(c.tags&&c.tags[0])||c.tag||'review';
 const tagsOf=c=>c.tags||[tagOf(c)];
 function setTab(t){TAB=t;loadList();}
