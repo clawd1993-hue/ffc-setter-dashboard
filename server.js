@@ -1044,6 +1044,8 @@ const FU_GAPS_H = [1, 24, 24, 24, 24]; // FU1 +1h, then 24h between every rung a
 // still-pending channel stays visible. c.fuStep = rungs fully completed (0-5); c.fuDm/c.fuEm = this rung's done-flags.
 const FU_EMAIL_RUNGS = 3; // rungs 1..3 are DM+email paired; 4,5 are DM-only break-ups
 function fuTags(c) {
+  // outcome states pull a lead OUT of the FU sequence entirely (no nudges): booked a call / took the call / closed.
+  if (c.closed || c.callBooked || c.booked) return ['replied'];
   const last = c.messages && c.messages.at(-1);
   if (!last) return ['review'];
   if (last.dir === 'in' || last.mirror) { // lead (or a bot-automation mirror) spoke last → a human must act
@@ -1074,7 +1076,7 @@ function fuAdvance(c, channel) {
 }
 app.get('/api/conversations', (_req, res) =>
   // display name = real GHL checkout name whenever we have it; TG name / "Lead 1234" is only a fallback
-  res.json(db.conversations.map(c => { const tags = fuTags(c); return { id: c.id, name: c.realName || c.name, handle: c.handle, channel: c.channel, avatarColor: c.avatarColor, mode: c.mode, tag: tags[0], tags, closed: !!c.closed, callBooked: !!c.callBooked, updated: c.updated, preview: (c.messages.at(-1) || {}).text || '' }; })));
+  res.json(db.conversations.map(c => { const tags = fuTags(c); return { id: c.id, name: c.realName || c.name, handle: c.handle, channel: c.channel, avatarColor: c.avatarColor, mode: c.mode, tag: tags[0], tags, closed: !!c.closed, callBooked: !!c.callBooked, booked: !!c.booked, updated: c.updated, preview: (c.messages.at(-1) || {}).text || '' }; })));
 
 app.get('/api/conversation/:id', async (req, res) => {
   const c = convo(req.params.id); if (!c) return res.status(404).json({ error: 'not found' });
@@ -1505,11 +1507,17 @@ app.post('/api/close', (req, res) => {
   res.json({ ok: true, closed: c.closed });
 });
 
-// mark a lead as Call Booked → drops them in the Call Booked bucket (pass {booked:false} to undo)
+// mark a lead as Call TAKEN → drops them in the Call Taken bucket (pass {booked:false} to undo)
 app.post('/api/call-booked', (req, res) => {
   const { id, booked } = req.body; const c = convo(id); if (!c) return res.status(404).json({ error: 'not found' });
   c.callBooked = booked === false ? false : true; touch(c);
   res.json({ ok: true, callBooked: c.callBooked });
+});
+// mark a lead as Call BOOKED (booked, awaiting the call) → out of the FU sequence (pass {set:false} to undo)
+app.post('/api/book-call', (req, res) => {
+  const { id, set } = req.body; const c = convo(id); if (!c) return res.status(404).json({ error: 'not found' });
+  c.booked = set === false ? false : true; touch(c);
+  res.json({ ok: true, booked: c.booked });
 });
 
 // hard-delete a conversation (test cleanup) — removes from memory + Supabase + unlinks tgId
