@@ -1130,6 +1130,15 @@ document.addEventListener('keydown',ev=>{
 fetch('/api/flow-layout?t='+Date.now(),{cache:'no-store'}).then(r=>r.json()).then(d=>{ SAVED_LAYOUT=d&&d.layout||null; })
   .catch(()=>{ try{ SAVED_LAYOUT=JSON.parse(localStorage.getItem('flowPos')||'null'); }catch(e){} })
   .finally(boot);
+// auto-reload the whiteboard after a deploy — but NEVER mid-edit (only when locked/view mode, so no work is lost)
+let __ver=null;
+async function checkVersion(){
+  try{const v=(await (await fetch('/api/version',{cache:'no-store'})).json()).version;
+    if(__ver&&v&&v!==__ver&&!wbUnlocked()){location.reload();}
+    __ver=__ver||v;
+  }catch(e){}
+}
+checkVersion(); setInterval(checkVersion,30000);
 </script>
 </body>
 </html>
