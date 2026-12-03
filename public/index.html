@@ -84,6 +84,13 @@
   .switch.disabled{cursor:not-allowed;opacity:.55;filter:grayscale(1);pointer-events:none;}
   .msgs{flex:1;overflow-y:auto;padding:24px 20px;display:flex;flex-direction:column;gap:10px;background:#fff;}
   .bubble{max-width:62%;padding:10px 14px;border-radius:18px;font-size:14px;line-height:1.4;white-space:pre-wrap;word-break:break-word;}
+  .btime{display:block;text-align:right;font-size:10px;margin-top:4px;opacity:.65;letter-spacing:.2px;user-select:none;}
+  .out .btime{color:#eaf1ff;}
+  .in .btime{color:#8a8f98;}
+  .bubble.out.email .btime{color:#5b7fb8;}
+  .bubble.media .btime,.bubble.voice .btime{padding:2px 8px 4px;}
+  .daysep{align-self:center;margin:8px 0 4px;}
+  .daysep span{background:#eceff3;color:#6a7079;font-size:11px;font-weight:600;padding:3px 12px;border-radius:12px;}
   .in{align-self:flex-start;background:var(--bg);border-bottom-left-radius:4px;}
   .out{align-self:flex-end;background:var(--blue);color:#fff;border-bottom-right-radius:4px;}
   .bubble.mirror.out{background:#E7F0FF;color:#1C1E21;border:1px dashed #9EC2FF;}
@@ -394,6 +401,16 @@ function filter(v){FILTER=v;loadList();}
 
 // change-signature for the open thread: messages AND the current suggestion/FU draft, so a
 // suggestion that lands a beat after the message still triggers a repaint (no manual refresh).
+// WhatsApp-style time + day-separator formatting (browser-local)
+function fmtTime(t){try{return new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});}catch(e){return '';}}
+function fmtDay(t){
+  const d=new Date(t), n=new Date();
+  const same=(a,b)=>a.getFullYear()===b.getFullYear()&&a.getMonth()===b.getMonth()&&a.getDate()===b.getDate();
+  const y=new Date(n); y.setDate(n.getDate()-1);
+  if(same(d,n))return 'Today';
+  if(same(d,y))return 'Yesterday';
+  return d.toLocaleDateString([],{weekday:'short',day:'numeric',month:'short'});
+}
 function sigOf(c){
   const msgs=c.messages||[];
   const base=msgs.reduce((a,m)=>a+(m.text||'').length+(m.transcript||'').length,0)+'/'+msgs.length;
@@ -449,21 +466,25 @@ async function open_(id,keepDraft){
         </div>
       </div>
     </div>
-    <div class="msgs" id="msgs">${c.messages.map(m=>{
-        if(m.channel==='email')return `<div class="bubble out email"><div class="em-head">📧 Email sent${m.to?' → '+esc(m.to):''}</div>${m.subject?`<div class="em-subj">${esc(m.subject)}</div>`:''}<div class="em-body">${esc(m.text||'').replace(/\n/g,'<br>')}</div></div>`;
+    <div class="msgs" id="msgs">${(()=>{let __lastDay='';return c.messages.map(m=>{
+        // WhatsApp-style timestamp (browser-local time) on every bubble + a day separator when the date changes
+        const tm=m.t?`<span class="btime">${fmtTime(m.t)}</span>`:'';
+        let sep='';
+        if(m.t){const dk=fmtDay(m.t); if(dk!==__lastDay){__lastDay=dk; sep=`<div class="daysep"><span>${dk}</span></div>`;}}
+        if(m.channel==='email')return sep+`<div class="bubble out email"><div class="em-head">📧 Email sent${m.to?' → '+esc(m.to):''}</div>${m.subject?`<div class="em-subj">${esc(m.subject)}</div>`:''}<div class="em-body">${esc(m.text||'').replace(/\n/g,'<br>')}</div>${tm}</div>`;
         const base=`bubble ${m.dir==='in'?'in':'out'}${m.mirror?' mirror':''}`;
         // real Telegram media (via the proxy) — served through /tg-file so the bot token stays server-side
         if(m.fileId){
           const src='/tg-file/'+encodeURIComponent(m.fileId);
-          if(m.mediaType==='image')return `<div class="${base} media"><a href="${src}" target="_blank" rel="noopener"><img src="${src}" alt="photo" loading="lazy"></a>${m.text&&!/^📷/.test(m.text)?`<div class="cap">${esc(m.text)}</div>`:''}</div>`;
-          if(m.mediaType==='video')return `<div class="${base} media"><video src="${src}" controls preload="metadata"></video>${m.text&&!/^🎬/.test(m.text)?`<div class="cap">${esc(m.text)}</div>`:''}</div>`;
-          if(m.mediaType==='voice'||m.mediaType==='audio')return `<div class="${base} voice"><audio src="${src}" controls preload="none"></audio>${m.transcript?`<div class="cap">🎙️ ${esc(m.transcript)}</div>`:`<div class="cap muted">transcribing…</div>`}</div>`;
-          return `<div class="${base}"><a href="${src}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">${esc(m.text||'📄 File')}</a></div>`;
+          if(m.mediaType==='image')return sep+`<div class="${base} media"><a href="${src}" target="_blank" rel="noopener"><img src="${src}" alt="photo" loading="lazy"></a>${m.text&&!/^📷/.test(m.text)?`<div class="cap">${esc(m.text)}</div>`:''}${tm}</div>`;
+          if(m.mediaType==='video')return sep+`<div class="${base} media"><video src="${src}" controls preload="metadata"></video>${m.text&&!/^🎬/.test(m.text)?`<div class="cap">${esc(m.text)}</div>`:''}${tm}</div>`;
+          if(m.mediaType==='voice'||m.mediaType==='audio')return sep+`<div class="${base} voice"><audio src="${src}" controls preload="none"></audio>${m.transcript?`<div class="cap">🎙️ ${esc(m.transcript)}</div>`:`<div class="cap muted">transcribing…</div>`}${tm}</div>`;
+          return sep+`<div class="${base}"><a href="${src}" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">${esc(m.text||'📄 File')}</a>${tm}</div>`;
         }
-        if(m.mediaUrl)return `<div class="${base} media"><a href="${esc(m.mediaUrl)}" target="_blank" rel="noopener"><img src="${esc(m.mediaUrl)}" alt="attachment" loading="lazy"></a>${m.text?`<div class="cap">${esc(m.text)}</div>`:''}</div>`;
-        if(m.media)return `<div class="${base} medianote">${esc(m.text)}</div>`;
-        return `<div class="${base}">${esc(m.text)}</div>`;
-      }).join('')}</div>
+        if(m.mediaUrl)return sep+`<div class="${base} media"><a href="${esc(m.mediaUrl)}" target="_blank" rel="noopener"><img src="${esc(m.mediaUrl)}" alt="attachment" loading="lazy"></a>${m.text?`<div class="cap">${esc(m.text)}</div>`:''}${tm}</div>`;
+        if(m.media)return sep+`<div class="${base} medianote">${esc(m.text)}${tm}</div>`;
+        return sep+`<div class="${base}">${esc(m.text)}${tm}</div>`;
+      }).join('')})()}</div>
     <div class="compose">
       ${c.fuSuggestion?`<div class="fu-suggest">
         <div class="label">⏰ Follow-up suggestion${c.fuSuggestion.step?` · FU${c.fuSuggestion.step}`:''}</div>
