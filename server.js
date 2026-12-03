@@ -465,7 +465,7 @@ async function suggestV2(c) {
   // GATE GUARD: pastGate is TRANSCRIPT-DERIVED, not a sticky latch — true ONLY if the gate question confidently went out.
   // Un-sticks a wrongly-latched pointer and becomes a real guard: GREEN / Proof / booking can't precede a real gate send.
   c.pastGate = _sentNodes.has('gate');
-  let target = null, openerSwap = '', priceReply = '', brackets = {}, thought = '', stay = false, holding = '', preBookQuestion = false, preBookPrice = false, faq = null;
+  let target = null, openerSwap = '', priceReply = '', brackets = {}, thought = '', stay = false, holding = '', preBookQuestion = false, preBookPrice = false, faq = null, _readDbg = '', _quoteDbg = '';
   const FAQS = await getFaqs(); // swappable DB (Supabase __faqs__) — see /api/faqs
   if (firstMove) {
     target = entry;
@@ -534,21 +534,24 @@ The lead just replied: "${lastBurstText}"${_burstNoteRouting}
 Pick the ONE option that matches how they answered:
 ${opts.map((o, i) => `${i}. WHEN ${o.condition} → "${o.text.slice(0, 110)}"`).join('\n')}
 
-READ FIRST, THEN DECIDE. In "read", say in a few plain words what the lead actually communicated about YOUR question — did they answer it, and if so what did they say? A message often has TWO parts: their answer to you + a side-question/objection. The side-question is ALREADY handled by a separate step — IGNORE it here and do NOT let its tone sway you (e.g. "yeah I watched it, but is this a scam?" → they DID watch it; "is this a scam" is handled elsewhere → route to the Watched option).
-THEN "choice": if they ANSWERED your question, pick the numbered option that matches their answer. Use "stay" only when they did NOT answer it at all (pure off-topic/aside) — never guess a branch they didn't actually choose.
+READ FIRST, THEN DECIDE — actually READ what they said, in their own words, before you pick. Don't keyword-match the option labels; comprehend the message. In "read", state plainly what the lead communicated about YOUR question using THEIR words (e.g. "he said he bought courses before but wants faceless + cheaper"). A message often has TWO parts: their answer to you + a side-question/objection. The side-question is ALREADY handled by a separate step — IGNORE it here and do NOT let its tone sway you (e.g. "yeah I watched it, but is this a scam?" → they DID watch it; "is this a scam" is handled elsewhere → route to the Watched option).
+THEN pick "choice": the ONE option whose condition is actually TRUE given what they said.
+CONTRADICTION RULE (critical, this is where routing usually fails): NEVER pick an option whose premise contradicts something the lead has told you — in THIS message or earlier (see "What you know about this lead" above). If choosing an option would make you assert something FALSE about them, it is DISQUALIFIED — even if a word in its label matches theirs. E.g. lead says "I bought some courses before" → the "first time / never invested" option is DISQUALIFIED (he just told you he has); pick the "has invested before" option. Lead talks about family/kids with no mention of a job → the "job/9-5" option is DISQUALIFIED; pick "family". Put the lead's EXACT words that justify your pick in "quote" — if you cannot quote anything of theirs that supports an option, you may not pick it.
+If they ANSWERED but no option fits cleanly without contradicting them, pick the CLOSEST option that does NOT contradict them. Use "stay" ONLY when they did NOT answer at all (pure off-topic/aside) — never guess a branch they didn't actually choose.
 A LUKEWARM / low-energy / unenthusiastic YES is still a YES — a flat "yeah ok", "sure", "i guess so", "fine", "alright" is agreement, so route it to the AFFIRMATIVE / positive option. Only pick a hesitation / objection / "not sure" branch when the lead voices an ACTUAL doubt, condition, or "not now" ("idk if it'd work", "depends", "need to think", "can't right now"). Do NOT read low enthusiasm as a no.
 The scripted line is sent VERBATIM — it already has its own opener. Do NOT write your own acknowledgment on top of it.
 - "openerSwap": usually EMPTY. Fill it with 1-3 words ONLY if the scripted line opens UPBEAT ("Nice", "Love that", "Perfect") AND that would be tone-deaf given the lead's mood right now — i.e. EITHER (a) they shared something HEAVY/sad (loss, bad news, real distress) → e.g. "Damn, sorry to hear that"; OR (b) they're clearly ANGRY / frustrated / calling us out / fed up ("you're dodging me", "stop wasting my time", "you made that up") → give a short CALM, de-escalating replacement, e.g. "I hear you" / "Fair enough" / "Totally fair" / "Alright". Do NOT swap for a calm or merely skeptical lead — keep the upbeat tone then. It REPLACES the script's opener only; never adds on top.
 If you are about to send the BOOKING LINK, also flag whether the lead still has an unresolved question: "preBookQuestion" = true if their last message raised a QUESTION or a CONDITION the booking line doesn't answer (NOT a plain yes or just excitement); "preBookPrice" = true if that question is specifically about price/cost/payment.
-Output ONLY compact JSON: {"read":"<few words: what they actually answered>","choice":<number or "stay">,"openerSwap":"","preBookQuestion":false,"preBookPrice":false,"facts":{"<key>":"<value learned this turn>"},"holdingReply":"<only if stay>"}`;
+Output ONLY compact JSON: {"read":"<what they actually said, in their words>","quote":"<lead's exact words that justify your pick; empty only if stay>","choice":<number or "stay">,"openerSwap":"","preBookQuestion":false,"preBookPrice":false,"facts":{"<key>":"<value learned this turn>"},"holdingReply":"<only if stay>"}`;
     let parsed = null;
     for (let a = 0; a < 2 && !parsed; a++) {
-      const r = await client.messages.create({ model: 'claude-sonnet-5', max_tokens: 250, system: sysA, messages: [{ role: 'user', content: 'Decide. JSON only.' }] }).catch(() => null);
+      const r = await client.messages.create({ model: 'claude-sonnet-5', max_tokens: 500, system: sysA, messages: [{ role: 'user', content: 'Decide. JSON only.' }] }).catch(() => null);
       const txt = r ? ((r.content.find(b => b.type === 'text') || {}).text || '') : '';
       try { const i = txt.indexOf('{'), j = txt.lastIndexOf('}'); parsed = JSON.parse(txt.slice(i, j + 1)); } catch (e) {}
     }
     // INVARIANT: a non-terminal node NEVER dies. If the model failed, keyword-advance instead of ending.
     if (!parsed) parsed = { choice: _heuristicChoice(_burstPlain, opts), facts: {} };
+    _readDbg = (parsed.read || '').trim(); _quoteDbg = (parsed.quote || '').trim();
     openerSwap = (parsed.openerSwap || '').trim(); // priceReply / faq / deferText already set by TRIAGE above
     preBookQuestion = parsed.preBookQuestion === true; preBookPrice = parsed.preBookPrice === true;
     if (c.pastGate) priceReply = ''; // from the Gate onward, money talk is on-script — the branches handle it, no deflection
@@ -632,7 +635,7 @@ Output ONLY compact JSON: {"read":"<few words: what they actually answered>","ch
   const finalSteps = applySayOnce(steps, c);
   if (priceReply || bookPrepend === BOOK_PRICE_COMBO) c.addressed.price = true; // price was handled this turn — lock it so we never re-deflect (applySayOnce already kept the first occurrence)
   return { steps: finalSteps, nodeId: c.nodeId, thought, profile: c.leadProfile, confidence: 0.85, empty: !finalSteps.length,
-    _dbg: { target: target && target.id, faq: faq ? faq.id : null, bookNode: !!(target && firesBooking(target)), preBookQuestion, preBookPrice, pastGate: !!c.pastGate, addressedPrice: !!(c.addressed && c.addressed.price), bookPrepend: bookPrepend ? bookPrepend.slice(0, 25) : '' } };
+    _dbg: { target: target && target.id, read: _readDbg, quote: _quoteDbg, faq: faq ? faq.id : null, bookNode: !!(target && firesBooking(target)), preBookQuestion, preBookPrice, pastGate: !!c.pastGate, addressedPrice: !!(c.addressed && c.addressed.price), bookPrepend: bookPrepend ? bookPrepend.slice(0, 25) : '' } };
 }
 // a "continue" arrow = fire straight into the next message without waiting for a reply (marked cont=true or label >> / ⚡)
 function _isCont(e) { return !!(e && (e.cont || /(^|\s)(>>|⚡|continue)\b/i.test(e.label || ''))); }
