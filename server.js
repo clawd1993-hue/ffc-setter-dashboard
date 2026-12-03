@@ -897,7 +897,13 @@ app.use((req, res, next) => {
   res.set('WWW-Authenticate', 'Basic realm="FFC Setter"').status(401).send('Password required.');
 });
 
-app.use(express.static(path.join(__dirname, 'public')));
+// Always serve the latest UI: .html pages (all JS is inline) must revalidate every load so a deploy
+// is picked up instantly — no more stale cached dashboard. Other static assets cache normally.
+app.use(express.static(path.join(__dirname, 'public'), {
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache, must-revalidate');
+  }
+}));
 
 // DEBUG: ring buffer of the last raw inbound payloads (to discover what ManyChat sends on media)
 const RAW_INBOUND = [];
