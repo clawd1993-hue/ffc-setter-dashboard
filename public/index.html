@@ -863,6 +863,15 @@ renderBookmarks();
   if(lead){ open_(lead); history.replaceState(null,'',location.pathname); }
 })();
 setInterval(()=>{loadList(); if(CUR)open_(CUR,true);},3000);
+// auto-reload an open tab after a deploy — never sit on stale JS again
+let __ver=null;
+async function checkVersion(){
+  try{const v=(await (await fetch('/api/version',{cache:'no-store'})).json()).version;
+    if(__ver&&v&&v!==__ver){location.reload();}
+    __ver=__ver||v;
+  }catch(e){}
+}
+checkVersion(); setInterval(checkVersion,30000);
 </script>
 </body>
 </html>

@@ -905,6 +905,11 @@ app.use(express.static(path.join(__dirname, 'public'), {
   }
 }));
 
+// Build stamp (changes every deploy — the process restarts). The UI polls this and auto-reloads
+// an OPEN tab when it changes, so setters never sit on a stale cached dashboard after a deploy.
+const BUILD_VERSION = String(Date.now());
+app.get('/api/version', (_req, res) => { res.set('Cache-Control', 'no-store'); res.json({ version: BUILD_VERSION }); });
+
 // DEBUG: ring buffer of the last raw inbound payloads (to discover what ManyChat sends on media)
 const RAW_INBOUND = [];
 function captureRaw(tag, body) {
