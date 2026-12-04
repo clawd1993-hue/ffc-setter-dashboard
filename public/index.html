@@ -200,6 +200,7 @@
   .cl-item .box{width:20px;height:20px;border:2px solid var(--blue);border-radius:6px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px;line-height:1;}
   .cl-item.done .box{background:var(--blue);}
   .cl-item .t{flex:1;min-width:0;}
+  .cl-link{color:var(--blue);font-weight:700;text-decoration:underline;}
   .cl-item .x{color:var(--muted);opacity:.45;font-size:12px;padding:0 2px;}
   .cl-item .x:hover{opacity:1;}
   .cl-foot{padding-top:10px;border-top:1px solid var(--line);margin-top:8px;}
@@ -858,28 +859,29 @@ async function renderBookmarks(){
     '<div class="panel-page checklist" id="pgChecklist">'+
       '<div class="cl-head"><button class="cl-back" onclick="closeChecklist()">←</button><h4>✅ Action Checklist</h4></div>'+
       '<div class="cl-items" id="clItems"></div>'+
-      '<button class="bm-add" onclick="addClItem()">+ Add item</button>'+
       '<div class="cl-foot"><button class="cl-done" onclick="doneChecklist()">Done ✓</button></div>'+
     '</div>';
   renderClItems();
 }
-// ---- Action Checklist (slide-in over bookmarks; items persist, checks reset on Done) ----
-const CL_ITEMS_KEY='setterChecklistItems', CL_CHK_KEY='setterChecklistChecked';
-const DEFAULT_CL=['Clear 🔴 review leads','Send all due follow-ups','Check today’s booked calls','Log any new sales'];
-function clGetItems(){try{const s=localStorage.getItem(CL_ITEMS_KEY);if(s)return JSON.parse(s);}catch(e){}const def=DEFAULT_CL.map((t,i)=>({id:Date.now()+i,text:t}));try{localStorage.setItem(CL_ITEMS_KEY,JSON.stringify(def));}catch(e){}return def;}
-function clSetItems(a){try{localStorage.setItem(CL_ITEMS_KEY,JSON.stringify(a));}catch(e){}}
+// ---- Action Checklist (slide-in over bookmarks; fixed us-defined list, checks reset on Done) ----
+const CL_CHK_KEY='setterChecklistChecked';
+const CALENDLY_BOOKINGS='https://calendly.com/app/calendar/user_group/372008?period=upcoming&upcoming_preset=0';
+const CL_ITEMS=[
+  {id:'needs_review',text:'Answered Needs Review'},
+  {id:'follow_ups',text:'Cleared Follow Ups'},
+  {id:'misc_inboxes',text:'Check Miscellaneous Inboxes'},
+  {id:'booked_calls',html:'Check <a class="cl-link" href="'+CALENDLY_BOOKINGS+'" target="_blank" rel="noopener" onclick="event.stopPropagation()">Booked Calls</a> and Confirm'},
+];
 function clGetChecked(){try{return new Set(JSON.parse(localStorage.getItem(CL_CHK_KEY)||'[]'));}catch(e){return new Set();}}
 function clSetChecked(set){try{localStorage.setItem(CL_CHK_KEY,JSON.stringify([...set]));}catch(e){}}
 function renderClItems(){
   const el=document.getElementById('clItems'); if(!el)return;
-  const items=clGetItems(), chk=clGetChecked();
-  el.innerHTML=items.length?items.map(it=>`<div class="cl-item ${chk.has(it.id)?'done':''}" onclick="toggleCl(${it.id})"><span class="box">${chk.has(it.id)?'✓':''}</span><span class="t">${esc(it.text)}</span><span class="x" onclick="event.stopPropagation();delCl(${it.id})">✕</span></div>`).join(''):'<div style="color:var(--muted);font-size:12px">No items — add one below.</div>';
+  const chk=clGetChecked();
+  el.innerHTML=CL_ITEMS.map(it=>`<div class="cl-item ${chk.has(it.id)?'done':''}" onclick="toggleCl('${it.id}')"><span class="box">${chk.has(it.id)?'✓':''}</span><span class="t">${it.html?it.html:esc(it.text)}</span></div>`).join('');
 }
 function openChecklist(){document.getElementById('panel').classList.add('show-checklist');renderClItems();}
 function closeChecklist(){document.getElementById('panel').classList.remove('show-checklist');}
 function toggleCl(id){const chk=clGetChecked();chk.has(id)?chk.delete(id):chk.add(id);clSetChecked(chk);renderClItems();}
-function delCl(id){clSetItems(clGetItems().filter(i=>i.id!==id));const chk=clGetChecked();chk.delete(id);clSetChecked(chk);renderClItems();}
-function addClItem(){const t=prompt('New action item:');if(t&&t.trim()){const items=clGetItems();items.push({id:Date.now(),text:t.trim()});clSetItems(items);renderClItems();}}
 function doneChecklist(){clSetChecked(new Set());renderClItems();closeChecklist();}
 // ---- shared Notes (persistent, auto-saving, last-write-wins) ----
 let _notesTimer=null;
