@@ -1103,6 +1103,7 @@ function fuAdvance(c, channel) {
   const step = c.fuStep || 0; if (step >= 5) return;
   const anchor = c.fuAnchorT || ((c.messages.at(-1) || {}).t) || Date.now();
   if ((Date.now() - anchor) / 3600000 < FU_GAPS_H[step]) return; // rung not due → not an FU send, leave the ladder
+  c.fuAnchorT = anchor; // MATERIALIZE the rung clock so a partial send can't let it fall back to the just-sent msg's time (that reset the gap → emptied the box → email card vanished unsent). Fixes the paired-FU "both disappear" bug for leads with no stored anchor.
   const n = step + 1;
   if (channel === 'dm') { c.fuDm = true; delete c.fuSuggestion; c.fuSeenDm = c.fuSeenDm || {}; c.fuSeenDm[n] = (c.fuSeenDm[n] || 0) + 1; } // DM sent → clear card + cycle variant
   else { c.fuEm = true; delete c.emailFuSuggestion; c.fuSeenEm = c.fuSeenEm || {}; c.fuSeenEm[n] = (c.fuSeenEm[n] || 0) + 1; }           // email sent → clear card + cycle variant
