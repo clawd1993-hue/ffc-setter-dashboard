@@ -183,6 +183,28 @@
   .bm-add:hover{background:var(--blue-soft);}
   .notes-bm{cursor:pointer;background:#F3F8FF;border-color:#CDE3FF;color:#1a56c4;margin-bottom:14px;}
   .notes-bm:hover{background:#E7F0FF;border-color:#A9C7FF;}
+  .checklist-bm{cursor:pointer;background:#ECFDF3;border-color:#B7F0CE;color:#067647;margin-bottom:10px;}
+  .checklist-bm:hover{background:#D7F7E4;border-color:#8FE3B2;}
+  /* slide-in checklist over the panel */
+  .panel{position:relative;overflow:hidden;padding:0;}
+  .panel-page{position:absolute;inset:0;padding:20px;overflow-y:auto;background:#fff;transition:transform .24s cubic-bezier(.4,0,.2,1);}
+  .panel-page.checklist{transform:translateX(100%);z-index:3;display:flex;flex-direction:column;}
+  .panel.show-checklist .panel-page.checklist{transform:translateX(0);}
+  .cl-head{display:flex;align-items:center;gap:8px;margin:0 0 14px;}
+  .cl-back{border:none;background:none;color:var(--blue);font-size:14px;font-weight:700;cursor:pointer;padding:4px 4px 4px 0;}
+  .cl-head h4{margin:0;text-transform:none;font-size:15px;color:var(--text);letter-spacing:0;}
+  .cl-items{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;}
+  .cl-item{display:flex;align-items:center;gap:10px;padding:11px 12px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;font-size:13px;cursor:pointer;user-select:none;}
+  .cl-item.done{opacity:.55;}
+  .cl-item.done .t{text-decoration:line-through;}
+  .cl-item .box{width:20px;height:20px;border:2px solid var(--blue);border-radius:6px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;color:#fff;font-size:13px;line-height:1;}
+  .cl-item.done .box{background:var(--blue);}
+  .cl-item .t{flex:1;min-width:0;}
+  .cl-item .x{color:var(--muted);opacity:.45;font-size:12px;padding:0 2px;}
+  .cl-item .x:hover{opacity:1;}
+  .cl-foot{padding-top:10px;border-top:1px solid var(--line);margin-top:8px;}
+  .cl-done{width:100%;background:var(--blue);color:#fff;border:none;border-radius:10px;padding:12px;font-size:14px;font-weight:700;cursor:pointer;}
+  .cl-done:hover{filter:brightness(1.05);}
   .notes-modal{width:min(680px,94vw);}
   .notes-status{font-size:11px;font-weight:600;color:var(--muted);margin-left:8px;}
   .notes-area{width:100%;min-height:52vh;max-height:70vh;resize:vertical;padding:14px;border:1px solid var(--line);border-radius:12px;font-size:14px;line-height:1.55;font-family:inherit;outline:none;background:var(--bg);}
@@ -821,15 +843,44 @@ function favIcon(u){
 async function renderBookmarks(){
   const p=document.getElementById('panel'); if(!p)return;
   let bm=[]; try{ bm=await (await fetch('/api/bookmarks')).json(); }catch(e){}
-  p.innerHTML='<h4 style="margin-top:0">📝 Scratchpad</h4>'+
-    '<div class="bm notes-bm" onclick="openNotes()"><span class="ico">📝</span><span class="lbl">Open Notes</span></div>'+
-    '<h4>🔖 Bookmarks</h4>'+
-    (bm.length?bm.map(b=>`<a class="bm" href="${esc(b.url)}" target="_blank" rel="noopener">
-        <img class="ico" src="${favIcon(b.url)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ico',textContent:'🔗'}))"><span class="lbl">${esc(b.label)}</span>
-        <span class="del" title="Remove" onclick="event.preventDefault();event.stopPropagation();delBookmark(${b.id})">✕</span>
-      </a>`).join(''):'<div style="color:var(--muted);font-size:12px;margin-bottom:8px">No bookmarks yet</div>')+
-    '<button class="bm-add" onclick="addBookmark()">+ Add bookmark</button>';
+  p.innerHTML=
+    '<div class="panel-page bookmarks">'+
+      '<div class="bm checklist-bm" onclick="openChecklist()"><span class="ico">✅</span><span class="lbl">Action Checklist</span></div>'+
+      '<h4 style="margin-top:4px">📝 Scratchpad</h4>'+
+      '<div class="bm notes-bm" onclick="openNotes()"><span class="ico">📝</span><span class="lbl">Open Notes</span></div>'+
+      '<h4>🔖 Bookmarks</h4>'+
+      (bm.length?bm.map(b=>`<a class="bm" href="${esc(b.url)}" target="_blank" rel="noopener">
+          <img class="ico" src="${favIcon(b.url)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ico',textContent:'🔗'}))"><span class="lbl">${esc(b.label)}</span>
+          <span class="del" title="Remove" onclick="event.preventDefault();event.stopPropagation();delBookmark(${b.id})">✕</span>
+        </a>`).join(''):'<div style="color:var(--muted);font-size:12px;margin-bottom:8px">No bookmarks yet</div>')+
+      '<button class="bm-add" onclick="addBookmark()">+ Add bookmark</button>'+
+    '</div>'+
+    '<div class="panel-page checklist" id="pgChecklist">'+
+      '<div class="cl-head"><button class="cl-back" onclick="closeChecklist()">←</button><h4>✅ Action Checklist</h4></div>'+
+      '<div class="cl-items" id="clItems"></div>'+
+      '<button class="bm-add" onclick="addClItem()">+ Add item</button>'+
+      '<div class="cl-foot"><button class="cl-done" onclick="doneChecklist()">Done ✓</button></div>'+
+    '</div>';
+  renderClItems();
 }
+// ---- Action Checklist (slide-in over bookmarks; items persist, checks reset on Done) ----
+const CL_ITEMS_KEY='setterChecklistItems', CL_CHK_KEY='setterChecklistChecked';
+const DEFAULT_CL=['Clear 🔴 review leads','Send all due follow-ups','Check today’s booked calls','Log any new sales'];
+function clGetItems(){try{const s=localStorage.getItem(CL_ITEMS_KEY);if(s)return JSON.parse(s);}catch(e){}const def=DEFAULT_CL.map((t,i)=>({id:Date.now()+i,text:t}));try{localStorage.setItem(CL_ITEMS_KEY,JSON.stringify(def));}catch(e){}return def;}
+function clSetItems(a){try{localStorage.setItem(CL_ITEMS_KEY,JSON.stringify(a));}catch(e){}}
+function clGetChecked(){try{return new Set(JSON.parse(localStorage.getItem(CL_CHK_KEY)||'[]'));}catch(e){return new Set();}}
+function clSetChecked(set){try{localStorage.setItem(CL_CHK_KEY,JSON.stringify([...set]));}catch(e){}}
+function renderClItems(){
+  const el=document.getElementById('clItems'); if(!el)return;
+  const items=clGetItems(), chk=clGetChecked();
+  el.innerHTML=items.length?items.map(it=>`<div class="cl-item ${chk.has(it.id)?'done':''}" onclick="toggleCl(${it.id})"><span class="box">${chk.has(it.id)?'✓':''}</span><span class="t">${esc(it.text)}</span><span class="x" onclick="event.stopPropagation();delCl(${it.id})">✕</span></div>`).join(''):'<div style="color:var(--muted);font-size:12px">No items — add one below.</div>';
+}
+function openChecklist(){document.getElementById('panel').classList.add('show-checklist');renderClItems();}
+function closeChecklist(){document.getElementById('panel').classList.remove('show-checklist');}
+function toggleCl(id){const chk=clGetChecked();chk.has(id)?chk.delete(id):chk.add(id);clSetChecked(chk);renderClItems();}
+function delCl(id){clSetItems(clGetItems().filter(i=>i.id!==id));const chk=clGetChecked();chk.delete(id);clSetChecked(chk);renderClItems();}
+function addClItem(){const t=prompt('New action item:');if(t&&t.trim()){const items=clGetItems();items.push({id:Date.now(),text:t.trim()});clSetItems(items);renderClItems();}}
+function doneChecklist(){clSetChecked(new Set());renderClItems();closeChecklist();}
 // ---- shared Notes (persistent, auto-saving, last-write-wins) ----
 let _notesTimer=null;
 function setNotesStatus(s){const el=document.getElementById('notes-status');if(el)el.textContent=s;}
