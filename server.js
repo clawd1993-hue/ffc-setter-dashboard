@@ -431,7 +431,7 @@ async function suggestV2(c) {
   c.pastGate = c.pastGate || false;  // once the Gate is reached, the script itself handles money → no standalone price deflection
   c.answeredFaqs = c.answeredFaqs || []; // FAQ ids already answered this convo → don't re-paste the same canned line (Bucket D)
   c.noProgress = c.noProgress || 0; // consecutive turns that didn't advance the node → feeds the stuck/looping hard-stopper (#14 guardrail)
-  const firstMove = !c.messages.some(m => m.dir === 'out');
+  const firstMove = !c.messages.some(m => m.dir === 'out' && !m.mirror); // FIRST REAL setter move — ignore automation mirror outbounds (Welcome flow etc.), else a lead who went through the /start automation never hits the entry-node emit → VN dropped + opener reworded ("Hey!")
   // POSITION = TRANSCRIPT TRUTH (fix 2026-12-01). In approve-mode the setter frequently sends their OWN wording,
   // while suggestV2 advances c.nodeId on suggestion-GENERATION (not on send) → the saved pointer drifts AHEAD of the
   // real convo. (Live bug: pointer parked at green1 while the transcript was 3 nodes back at s3_job → the engine read a
