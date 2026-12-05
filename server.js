@@ -572,7 +572,12 @@ Output ONLY compact JSON: {"read":"<what they actually said, in their words>","q
     // --- loop guards ---
     if (stay && c.stayed[cur.id]) { stay = false; target = byId[(opts.find(o => !c.sent.has(o.id)) || opts[0]).id]; }
     else if (stay) { c.stayed[cur.id] = 1; }
-    if (!stay && target && c.sent.has(target.id)) { const u = opts.find(o => !c.sent.has(o.id)); if (u) target = byId[u.id]; else return { steps: [], empty: true, done: true }; }
+    // de-dupe guard: the chosen node was already sent. For a LINEAR advance (continue chain) that means loop → move to the next unsent step.
+    // but at a ROUTING FORK (multiple labelled branch options), the lead's ANSWER picked this branch — NEVER divert to a sibling just because
+    // it's already sent (that sends the OPPOSITE, contradicting branch — the Simone bug: a re-generate flipped Beginner→Tried-before). On a fork,
+    // honour the answer and re-send the chosen branch; de-dupe only applies to non-fork (continue) steps.
+    const _isFork = opts.length > 1 && opts.some(o => o.condition && o.condition !== '(continue)');
+    if (!stay && target && c.sent.has(target.id) && !_isFork) { const u = opts.find(o => !c.sent.has(o.id)); if (u) target = byId[u.id]; else return { steps: [], empty: true, done: true }; }
     thought = stay ? 'off-script aside → brief hold, then re-ask' : `→ ${target.id}`;
     // deterministic backstop at the booking step — a flaky model flag must NOT drop a real question
     if (!stay && target && firesBooking(target)) {
