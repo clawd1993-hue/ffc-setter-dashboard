@@ -1280,9 +1280,34 @@ app.post('/api/sims', async (req, res) => { const sims = req.body && req.body.si
 // the human comment bank — keyed by simId + turnIndex + nodeId so the AI can group feedback per tree node
 // the resolved script tree exported from the whiteboard (flow.html "Export tree") → feeds the sim generator
 const SIM_TREE_ID = '__sim_tree__';
-let simTreeMem = null;
+const SIM_TREE_PREV_ID = '__sim_tree_prev__'; // one saved last-good tree (auto-backup taken before every overwrite)
+const SIM_TREE_MIN_NODES = 20; // empty-tree guard floor: the real script is ~114 nodes; refuse to publish anything smaller
+let simTreeMem = null, simTreePrevMem = null;
 app.get('/api/sim-tree', async (_req, res) => { res.set('Cache-Control', 'no-store'); res.json({ tree: await getSpecial(SIM_TREE_ID, simTreeMem) || null }); });
-app.post('/api/sim-tree', async (req, res) => { if ((req.body && req.body.editpw) !== WHITEBOARD_EDIT_PW) return res.status(403).json({ error: 'locked', note: 'whiteboard is edit-locked' }); const tree = req.body && req.body.tree; if (!tree || typeof tree !== 'object') return res.status(400).json({ error: 'no tree' }); simTreeMem = tree; res.json(await putSpecial(SIM_TREE_ID, '(sim tree)', tree)); });
+app.get('/api/sim-tree-prev', async (_req, res) => { res.set('Cache-Control', 'no-store'); const t = await getSpecial(SIM_TREE_PREV_ID, simTreePrevMem); res.json({ tree: t || null, nodes: (t && Array.isArray(t.nodes)) ? t.nodes.length : 0 }); });
+app.post('/api/sim-tree', async (req, res) => {
+  if ((req.body && req.body.editpw) !== WHITEBOARD_EDIT_PW) return res.status(403).json({ error: 'locked', note: 'whiteboard is edit-locked' });
+  const tree = req.body && req.body.tree;
+  if (!tree || typeof tree !== 'object') return res.status(400).json({ error: 'no tree' });
+  // GUARD 1 — empty-tree guard: never let a blank/tiny export nuke the live script. Keep the old one, reject.
+  const nodeCount = Array.isArray(tree.nodes) ? tree.nodes.length : 0;
+  if (nodeCount < SIM_TREE_MIN_NODES) return res.status(422).json({ error: 'empty-tree', note: `export rejected — tree looks empty (${nodeCount} nodes, floor ${SIM_TREE_MIN_NODES}). Live script kept.` });
+  // GUARD 2 — auto-backup: snapshot the current live tree to __sim_tree_prev__ before overwriting it (only if it's a real tree).
+  try { const cur = await getSpecial(SIM_TREE_ID, simTreeMem); if (cur && Array.isArray(cur.nodes) && cur.nodes.length) { simTreePrevMem = cur; await putSpecial(SIM_TREE_PREV_ID, '(sim tree prev)', cur); } } catch (e) {}
+  simTreeMem = tree;
+  const result = await putSpecial(SIM_TREE_ID, '(sim tree)', tree);
+  res.json({ ...result, nodes: nodeCount, backedUp: true });
+});
+// GUARD 3 (backend) — restore the last-good tree (prev → live). editpw-gated like export; refuses if no valid backup.
+app.post('/api/sim-tree/restore', async (req, res) => {
+  if ((req.body && req.body.editpw) !== WHITEBOARD_EDIT_PW) return res.status(403).json({ error: 'locked', note: 'whiteboard is edit-locked' });
+  const prev = await getSpecial(SIM_TREE_PREV_ID, simTreePrevMem);
+  const nodeCount = (prev && Array.isArray(prev.nodes)) ? prev.nodes.length : 0;
+  if (!prev || nodeCount < SIM_TREE_MIN_NODES) return res.status(422).json({ error: 'no-prev', note: 'no valid previous tree to restore' });
+  simTreeMem = prev;
+  const result = await putSpecial(SIM_TREE_ID, '(sim tree)', prev);
+  res.json({ ...result, restored: true, nodes: nodeCount });
+});
 
 // ===== SHARED NOTES — one persistent, auto-saving scratchpad all setters share (Google-doc style, last-write-wins) =====
 const NOTES_ID = '__notes__';

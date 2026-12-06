@@ -136,6 +136,7 @@
     <span id="saveStatus" class="savestatus saved" title="Save state">✓ Saved</span>
     <span id="counts" style="font-size:12px;color:var(--muted);min-width:120px;"></span>
     <button class="btn" onclick="exportTree()" title="Export the resolved tree for the simulator">⬇ Export tree</button>
+    <button class="btn" onclick="restoreTree()" title="Roll the live script back to the last exported version">↩️ Restore previous</button>
     <button class="btn" onclick="addButton()">+ Add button</button>
     <button class="btn primary" onclick="addNode()">+ Add bubble</button>
     <button class="btn" id="lockBtn" onclick="toggleLock()" title="Lock/unlock editing (password protected)">🔒 Locked</button>
@@ -719,11 +720,28 @@ function exportTree(){
     exportedAt:Date.now()
   };
   if(!lockGuard()) return;
+  // GUARD 3 — confirm before publishing: this goes live to every lead on their next message.
+  if(!confirm(`Publishing ${tree.nodes.length} nodes / ${tree.edges.length} edges — this goes LIVE to all leads immediately. Continue?`)){ setSaveStatus('Export cancelled','err'); return; }
   setSaveStatus('Exporting…','saving');
   fetch('/api/sim-tree',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tree,editpw:EDIT_PW})})
-    .then(r=>{ if(r.status===403){ EDIT_PW=''; sessionStorage.removeItem('wbEditPw'); syncLockUI(); setSaveStatus('🔒 Wrong password — still locked','err'); return; }
+    .then(async r=>{ if(r.status===403){ EDIT_PW=''; sessionStorage.removeItem('wbEditPw'); syncLockUI(); setSaveStatus('🔒 Wrong password — still locked','err'); return; }
+      if(r.status===422){ const j=await r.json().catch(()=>({})); setSaveStatus('🚫 '+(j.note||'export rejected — tree looks empty'),'err'); return; }
       if(!r.ok) throw 0; setSaveStatus('✓ Tree exported '+hhmm(),'saved'); })
     .catch(()=>setSaveStatus('⚠️ Export failed','err'));
+}
+// GUARD 3 — roll the LIVE script back to the last exported version (prev → live).
+function restoreTree(){
+  if(!lockGuard()) return;
+  fetch('/api/sim-tree-prev').then(r=>r.json()).then(p=>{
+    const n=p.nodes||0;
+    if(!n){ setSaveStatus('No previous tree saved yet','err'); return; }
+    if(!confirm(`Restore previous tree (${n} nodes) → replaces the current script and goes LIVE to all leads immediately. Continue?`)){ setSaveStatus('Restore cancelled','err'); return; }
+    setSaveStatus('Restoring…','saving');
+    fetch('/api/sim-tree/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({editpw:EDIT_PW})})
+      .then(async r=>{ if(r.status===403){ EDIT_PW=''; sessionStorage.removeItem('wbEditPw'); syncLockUI(); setSaveStatus('🔒 Wrong password — still locked','err'); return; }
+        if(!r.ok) throw 0; const j=await r.json().catch(()=>({})); setSaveStatus('↩️ Restored '+(j.nodes||n)+' nodes '+hhmm(),'saved'); })
+      .catch(()=>setSaveStatus('⚠️ Restore failed','err'));
+  }).catch(()=>setSaveStatus('⚠️ Could not read previous tree','err'));
 }
 function undo(){
   if(!undoStack.length) return;
