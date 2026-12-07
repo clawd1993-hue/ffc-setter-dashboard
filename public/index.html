@@ -49,6 +49,8 @@
   .btn.book-confirm:hover{background:#1C459E;}
   .tab.bookedtab{color:#1E7A46;}
   .tab.bookedtab.on{background:#1E7A46;color:#fff;}
+  .tab.blsenttab{color:#C026D3;}
+  .tab.blsenttab.on{background:#C026D3;color:#fff;}
   .reopen-lead{background:#fff;border:1px solid var(--line);color:var(--muted);margin-left:12px;padding:6px 12px;}
   .reopen-lead:hover{background:var(--bg);color:var(--text);}
   .modal-sub{padding:0 22px;font-size:13px;color:var(--muted);line-height:1.5;}
@@ -383,7 +385,7 @@
 <script>
 let LIST=[], CUR=null, FILTER='', TAB='all';
 const TABS=[['all','All'],['review','Needs review'],['replied','Replied'],
-  ['fu1','FU1'],['fu2','FU2'],['fu3','FU3'],['fu4','FU4'],['fu5','FU5'],['cold','🥶 Cold'],['ltfu','🕰️ LTFU'],['booked','📅 Call Booked'],['callbooked','📞 Call Taken'],['won','💰 Closed Won'],['closed','💀 Dead']];
+  ['fu1','FU1'],['fu2','FU2'],['fu3','FU3'],['fu4','FU4'],['fu5','FU5'],['cold','🥶 Cold'],['ltfu','🕰️ LTFU'],['blsent','🔗 BL Sent'],['booked','📅 Call Booked'],['callbooked','📞 Call Taken'],['won','💰 Closed Won'],['closed','💀 Dead']];
 const tagOf=c=>(c.tags&&c.tags[0])||c.tag||'review';
 const tagsOf=c=>c.tags||[tagOf(c)];
 function setTab(t){TAB=t;loadList();}
@@ -393,7 +395,7 @@ const ago=t=>{const s=(Date.now()-t)/1000;if(s<60)return'now';if(s<3600)return M
 async function loadList(){
   LIST=await (await fetch('/api/conversations')).json();
   LIST.sort((a,b)=>b.updated-a.updated);
-  const active=LIST.filter(c=>!c.closed&&!c.callBooked&&!c.booked&&!c.ltfu&&!c.won&&tagOf(c)!=='cold');
+  const active=LIST.filter(c=>!c.closed&&!c.callBooked&&!c.booked&&!c.blSent&&!c.ltfu&&!c.won&&tagOf(c)!=='cold');
   document.getElementById('count').textContent=active.length;
   const q=FILTER.toLowerCase();
   // render filter tabs with live counts (closed + call-booked + cold leads pulled out of the active tabs)
@@ -401,15 +403,16 @@ async function loadList(){
   counts.closed=LIST.filter(c=>c.closed).length;
   counts.callbooked=LIST.filter(c=>c.callBooked&&!c.closed).length;
   counts.booked=LIST.filter(c=>c.booked&&!c.closed&&!c.callBooked).length;
+  counts.blsent=LIST.filter(c=>c.blSent&&!c.closed&&!c.callBooked&&!c.booked&&!c.won&&!c.ltfu&&tagOf(c)!=='cold').length;
   counts.ltfu=LIST.filter(c=>c.ltfu&&!c.closed&&!c.callBooked&&!c.booked).length;
   counts.won=LIST.filter(c=>c.won&&!c.closed&&!c.callBooked&&!c.booked&&!c.ltfu).length;
   counts.cold=LIST.filter(c=>tagOf(c)==='cold'&&!c.closed&&!c.callBooked&&!c.booked&&!c.ltfu&&!c.won).length;
   document.getElementById('tabs').innerHTML=TABS.map(([k,lbl])=>{
     const n=k==='all'?active.length:(counts[k]||0);
-    const cls=k==='closed'?' closedtab':(k==='callbooked'?' bookedtab':(k==='booked'?' bookedcalltab':(k==='ltfu'?' ltfutab':(k==='won'?' wontab':(k==='cold'?' coldtab':(k.startsWith('fue')?' email':''))))));
+    const cls=k==='closed'?' closedtab':(k==='callbooked'?' bookedtab':(k==='booked'?' bookedcalltab':(k==='ltfu'?' ltfutab':(k==='won'?' wontab':(k==='blsent'?' blsenttab':(k==='cold'?' coldtab':(k.startsWith('fue')?' email':'')))))));
     return `<div class="tab${cls} ${TAB===k?'on':''}" onclick="setTab('${k}')">${lbl}<span class="cnt">${n}</span></div>`;
   }).join('');
-  const matchTab=c=>TAB==='closed'?c.closed:TAB==='callbooked'?(c.callBooked&&!c.closed):TAB==='booked'?(c.booked&&!c.closed&&!c.callBooked):TAB==='ltfu'?(c.ltfu&&!c.closed&&!c.callBooked&&!c.booked):TAB==='won'?(c.won&&!c.closed&&!c.callBooked&&!c.booked&&!c.ltfu):TAB==='cold'?(tagOf(c)==='cold'&&!c.closed&&!c.callBooked&&!c.booked&&!c.ltfu&&!c.won):(!c.closed&&!c.callBooked&&!c.booked&&!c.ltfu&&!c.won&&tagOf(c)!=='cold'&&(TAB==='all'||tagsOf(c).includes(TAB)));
+  const matchTab=c=>TAB==='closed'?c.closed:TAB==='callbooked'?(c.callBooked&&!c.closed):TAB==='booked'?(c.booked&&!c.closed&&!c.callBooked):TAB==='ltfu'?(c.ltfu&&!c.closed&&!c.callBooked&&!c.booked):TAB==='won'?(c.won&&!c.closed&&!c.callBooked&&!c.booked&&!c.ltfu):TAB==='cold'?(tagOf(c)==='cold'&&!c.closed&&!c.callBooked&&!c.booked&&!c.ltfu&&!c.won):TAB==='blsent'?(c.blSent&&!c.closed&&!c.callBooked&&!c.booked&&!c.won&&!c.ltfu&&tagOf(c)!=='cold'):(!c.closed&&!c.callBooked&&!c.booked&&!c.blSent&&!c.ltfu&&!c.won&&tagOf(c)!=='cold'&&(TAB==='all'||tagsOf(c).includes(TAB)));
   document.getElementById('convos').innerHTML=LIST.filter(c=>matchTab(c)&&(!q||(c.name+c.preview).toLowerCase().includes(q))).map(c=>`
     <div class="convo ${c.id===CUR?'active':''}" onclick="open_('${c.id}')">
       <div class="avatar" style="background:${c.avatarColor}">${esc((c.name||'?').split(' ').map(w=>w[0]).join('').slice(0,2))}</div>
