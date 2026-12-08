@@ -11,6 +11,8 @@
   .list{width:320px;background:#fff;border-right:1px solid var(--line);display:flex;flex-direction:column;}
   .list-head{padding:16px;border-bottom:1px solid var(--line);font-weight:700;font-size:18px;display:flex;align-items:center;justify-content:space-between;}
   .badge{background:var(--blue);color:#fff;font-size:11px;padding:2px 8px;border-radius:10px;font-weight:600;}
+  .soundbtn{background:none;border:none;cursor:pointer;font-size:18px;line-height:1;padding:2px 4px;opacity:.85;}
+  .soundbtn:hover{opacity:1;}
   .search{padding:10px 16px;border-bottom:1px solid var(--line);}
   .search input{width:100%;padding:8px 12px;border:none;background:var(--bg);border-radius:18px;font-size:13px;outline:none;}
   .tabs{display:flex;gap:6px;padding:8px 12px;border-bottom:1px solid var(--line);overflow-x:auto;}
@@ -261,7 +263,7 @@
 </head>
 <body>
   <div class="list">
-    <div class="list-head">Inbox <span class="badge" id="count">—</span></div>
+    <div class="list-head"><span>Inbox <span class="badge" id="count">—</span></span><button class="soundbtn" id="soundBtn" onclick="toggleSound()" title="Notification sound on/off">🔔</button></div>
     <div class="search"><input autocomplete="off" placeholder="Search conversations..." oninput="filter(this.value)"></div>
     <div class="tabs" id="tabs"></div>
     <div class="convos" id="convos"></div>
@@ -392,11 +394,39 @@ function setTab(t){TAB=t;loadList();}
 const esc=s=>(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const ago=t=>{const s=(Date.now()-t)/1000;if(s<60)return'now';if(s<3600)return Math.floor(s/60)+'m';if(s<86400)return Math.floor(s/3600)+'h';return Math.floor(s/86400)+'d';};
 
+// ===== notification sound (Web Audio, no asset) — soft two-tone ding on a new needs-review lead =====
+let prevReviewIds=null, soundOn=(localStorage.getItem('notifSound')!=='off'), audioCtx=null;
+function unlockAudio(){ try{ if(!audioCtx) audioCtx=new (window.AudioContext||window.webkitAudioContext)(); if(audioCtx.state==='suspended') audioCtx.resume(); }catch(e){} }
+document.addEventListener('click',unlockAudio); // browsers need a user gesture before audio can play
+function playDing(){
+  if(!soundOn) return;
+  try{
+    unlockAudio(); if(!audioCtx) return;
+    const t0=audioCtx.currentTime;
+    [880,1320].forEach((f,i)=>{
+      const o=audioCtx.createOscillator(), g=audioCtx.createGain(), s=t0+i*0.12;
+      o.type='sine'; o.frequency.value=f;
+      g.gain.setValueAtTime(0.0001,s);
+      g.gain.linearRampToValueAtTime(0.16,s+0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001,s+0.18);
+      o.connect(g).connect(audioCtx.destination);
+      o.start(s); o.stop(s+0.2);
+    });
+  }catch(e){}
+}
+function syncSoundUI(){ const b=document.getElementById('soundBtn'); if(b){ b.textContent=soundOn?'🔔':'🔕'; b.title=soundOn?'Notification sound ON — click to mute':'Notification sound OFF — click to unmute'; } }
+function toggleSound(){ soundOn=!soundOn; localStorage.setItem('notifSound',soundOn?'on':'off'); syncSoundUI(); if(soundOn) playDing(); }
+syncSoundUI();
+
 async function loadList(){
   LIST=await (await fetch('/api/conversations')).json();
   LIST.sort((a,b)=>b.updated-a.updated);
   const active=LIST.filter(c=>!c.closed&&!c.callBooked&&!c.booked&&!c.blSent&&!c.ltfu&&!c.won&&tagOf(c)!=='cold');
   document.getElementById('count').textContent=active.length;
+  // notification sound: ding when a NEW lead enters Needs-review (skip the very first load)
+  const reviewIds=new Set(active.filter(c=>tagsOf(c).includes('review')).map(c=>c.id));
+  if(prevReviewIds!==null){ for(const id of reviewIds){ if(!prevReviewIds.has(id)){ playDing(); break; } } }
+  prevReviewIds=reviewIds;
   const q=FILTER.toLowerCase();
   // render filter tabs with live counts (closed + call-booked + cold leads pulled out of the active tabs)
   const counts={}; active.forEach(c=>{tagsOf(c).forEach(t=>{counts[t]=(counts[t]||0)+1;});});
