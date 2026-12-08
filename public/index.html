@@ -31,8 +31,6 @@
   .book-lead:hover{background:#EAF1FD;}
   .ltfu-lead{background:#fff;border:1px solid #D8C4F0;color:#6B3FA0;margin-left:12px;padding:6px 12px;}
   .ltfu-lead:hover{background:#F4EDFB;}
-  .bl-lead{background:#fff;border:1px solid #9FD9D4;color:#0E7C7B;margin-left:12px;padding:6px 12px;}
-  .bl-lead:hover{background:#E8F6F5;}
   .btn.ltfu-confirm{background:#6B3FA0;color:#fff;}
   .btn.ltfu-confirm:hover{background:#56307F;}
   .tab.ltfutab{color:#6B3FA0;}
@@ -482,8 +480,7 @@ async function open_(id,keepDraft){
         ?`<button class="btn reopen-lead" onclick="unLtfu('${c.id}')" title="Move back to the active inbox">↩︎ Undo LTFU</button>`
         :c.won
         ?`<button class="btn reopen-lead" onclick="unWon('${c.id}')" title="Move back to the active inbox">↩︎ Undo Closed Won</button>`
-        :`<button class="btn bl-lead" onclick="${c.blSent?`unBlSent('${c.id}')`:`markBlSent('${c.id}')`}" title="${c.blSent?'Remove the Booking Link Sent flag':'Flag that the booking link has been sent'}">${c.blSent?'↩︎ Undo BL Sent':'🔗 BL Sent'}</button>
-          <button class="btn book-lead" onclick="askBookCall('${c.id}','${esc(c.realName||c.name).replace(/'/g,"\\'")}')">📅 Call Booked</button>
+        :`<button class="btn book-lead" onclick="askBookCall('${c.id}','${esc(c.realName||c.name).replace(/'/g,"\\'")}')">📅 Call Booked</button>
           <button class="btn booked-lead" onclick="askCallBooked('${c.id}','${esc(c.realName||c.name).replace(/'/g,"\\'")}')">📞 Call Taken</button>
           <button class="btn ltfu-lead" onclick="askLtfu('${c.id}','${esc(c.realName||c.name).replace(/'/g,"\\'")}')">🕰️ LTFU</button>
           <button class="btn won-lead" onclick="askWon('${c.id}','${esc(c.realName||c.name).replace(/'/g,"\\'")}')">💰 Closed Won</button>
@@ -755,15 +752,6 @@ async function confirmWon(){
 async function unWon(id){
   await fetch('/api/won',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,set:false})});
   open_(id);
-}
-// BL Sent (booking link sent) — manual flag; direct toggle, reversible (no FU impact)
-async function markBlSent(id){
-  await fetch('/api/blsent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,set:true})});
-  open_(id); loadList();
-}
-async function unBlSent(id){
-  await fetch('/api/blsent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,set:false})});
-  open_(id); loadList();
 }
 document.getElementById('bookedModal').addEventListener('click',e=>{if(e.target.id==='bookedModal')closeBookedModal();});
 document.getElementById('bookCallModal').addEventListener('click',e=>{if(e.target.id==='bookCallModal')closeBookCallModal();});
