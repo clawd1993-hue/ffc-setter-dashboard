@@ -931,21 +931,36 @@ app.get('/api/debug/inbound', (req, res) => {
 // Secrets live as Render env vars (never in code); if unset, this no-ops silently.
 const SETTER_TG_BOT = process.env.SETTER_TG_BOT_TOKEN || '';
 const SETTER_TG_CHAT = process.env.SETTER_TG_CHAT_ID || '';
+const LEADY_HOOK_URL = process.env.LEADY_HOOK_URL || ''; // Zapier Catch Hook → "leady-notifications" zap posts to Slack #leady-notifications
 const SETTER_APP_URL = process.env.APP_URL || 'https://ffc-setter-dashboard.onrender.com';
 const PING_COOLDOWN_MS = 150000; // don't re-ping the same lead within 2.5 min (burst messages)
 async function notifyNeedsReview(c, preview) {
-  if (!SETTER_TG_BOT || !SETTER_TG_CHAT) return;
+  if (!SETTER_TG_BOT && !SETTER_TG_CHAT && !LEADY_HOOK_URL) return; // nothing configured → no-op
   if (c._lastPingT && Date.now() - c._lastPingT < PING_COOLDOWN_MS) return;
   c._lastPingT = Date.now();
   const name = c.realName || c.name || 'Lead';
   const snip = (preview || '').replace(/\s+/g, ' ').slice(0, 160);
-  const txt = `🔔 Needs review — ${name}\n"${snip}"\n→ ${SETTER_APP_URL}/?lead=${encodeURIComponent(c.id)}`;
-  try {
-    await fetch(`https://api.telegram.org/bot${SETTER_TG_BOT}/sendMessage`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ chat_id: SETTER_TG_CHAT, text: txt, disable_web_page_preview: true })
-    });
-  } catch (e) { console.error('[setter-ping]', e.message); }
+  const link = `${SETTER_APP_URL}/?lead=${encodeURIComponent(c.id)}`;
+  // Telegram setter group
+  if (SETTER_TG_BOT && SETTER_TG_CHAT) {
+    const txt = `🔔 Needs review — ${name}\n"${snip}"\n→ ${link}`;
+    try {
+      await fetch(`https://api.telegram.org/bot${SETTER_TG_BOT}/sendMessage`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: SETTER_TG_CHAT, text: txt, disable_web_page_preview: true })
+      });
+    } catch (e) { console.error('[setter-ping]', e.message); }
+  }
+  // Zapier Catch Hook → "leady-notifications" zap formats + posts to Slack #leady-notifications
+  // (send raw fields; the zap builds the Slack message + "Open in app →" link)
+  if (LEADY_HOOK_URL) {
+    try {
+      await fetch(LEADY_HOOK_URL, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name, preview: snip, link })
+      });
+    } catch (e) { console.error('[leady-ping]', e.message); }
+  }
 }
 
 // 1) ManyChat External Request lands here on every inbound message
